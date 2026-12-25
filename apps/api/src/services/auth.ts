@@ -131,13 +131,23 @@ export async function resetPassword(token: string, password: string) {
   await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.userId, row.userId));
 }
 
-export async function changePassword(userId: string, currentPassword: string, newPassword: string) {
+export async function changePassword(
+  userId: string,
+  currentPassword: string | undefined,
+  newPassword: string,
+) {
   const db = getDb();
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user || user.status !== 'active') throw Errors.unauthenticated();
-  const valid = await argon2.verify(user.passwordHash, currentPassword);
-  if (!valid) throw Errors.validation('Current password is incorrect.');
-  if (currentPassword === newPassword) {
+  if (!user.mustChangePassword) {
+    if (!currentPassword) {
+      throw Errors.validation('Current password is required.');
+    }
+    const valid = await argon2.verify(user.passwordHash, currentPassword);
+    if (!valid) throw Errors.validation('Current password is incorrect.');
+  }
+  const sameAsCurrent = await argon2.verify(user.passwordHash, newPassword);
+  if (sameAsCurrent) {
     throw Errors.validation('New password must be different from your current password.');
   }
   await db

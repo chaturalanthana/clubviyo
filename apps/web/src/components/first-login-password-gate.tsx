@@ -12,10 +12,8 @@ export function FirstLoginPasswordGate({
   onCompleted: () => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
-  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,15 +29,11 @@ export function FirstLoginPasswordGate({
       setError('Passwords do not match.');
       return;
     }
-    if (newPassword === currentPassword) {
-      setError('New password must be different from your temporary password.');
-      return;
-    }
     setSaving(true);
     try {
       await api('/v1/auth/change-password', {
         method: 'POST',
-        body: JSON.stringify({ currentPassword, newPassword }),
+        body: JSON.stringify({ newPassword }),
       });
       feedback.success('Password updated. Welcome to ClubViYo!');
       await onCompleted();
@@ -66,28 +60,6 @@ export function FirstLoginPasswordGate({
           <h1 className="text-[1.6rem] font-semibold">Reset your password</h1>
           <p className="mt-1.5 text-sm text-[var(--color-muted)]">Signed in as {email}</p>
         </div>
-
-        <FormField label="Temporary password" htmlFor="first-current-pw" required>
-          <div className="relative">
-            <TextInput
-              id="first-current-pw"
-              type={showCurrent ? 'text' : 'password'}
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className={`${fieldInputClass} pr-11`}
-              autoComplete="current-password"
-              required
-            />
-            <button
-              type="button"
-              onClick={() => setShowCurrent((prev) => !prev)}
-              aria-label={showCurrent ? 'Hide password' : 'Show password'}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-[var(--color-muted)]"
-            >
-              <EyeIcon off={showCurrent} />
-            </button>
-          </div>
-        </FormField>
 
         <FormField label="New password" htmlFor="first-new-pw" required help="Minimum 10 characters">
           <div className="relative">

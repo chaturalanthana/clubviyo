@@ -22,7 +22,7 @@ export const resetPasswordRequestSchema = z
 
 export const changePasswordRequestSchema = z
   .object({
-    currentPassword: z.string().min(8).max(200),
+    currentPassword: z.string().min(8).max(200).optional(),
     newPassword: z.string().min(10).max(200),
   })
   .strict();
