@@ -4,12 +4,14 @@ import { and, desc, eq } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import { membershipPermissions, memberships, permissions, roles } from '../db/schema/rbac.js';
+import { tenants } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail } from '../lib/ids.js';
 import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
 import { writeAudit } from './audit.js';
 import { enqueueNotification } from './notifications.js';
+import { sendUserOnboardingEmail } from './onboarding-email.js';
 import { loadConfig } from '../config.js';
 
 export async function listUsers(ctx: TenantContext, raw: Record<string, unknown>) {
@@ -98,17 +100,31 @@ export async function createUser(
         permissionId: permission.id,
       });
     }
+    const [tenantRow] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, ctx.tenantId)).limit(1);
     await writeAudit(tx, ctx, { action: 'create', entityType: 'user', entityId: userId, entityLabel: input.email });
-    return { id: userId, email: input.email };
+    return {
+      id: userId,
+      email: input.email,
+      isNewAccount: !existing,
+      roleName: role.name,
+      clubName: tenantRow?.name ?? 'Your Club',
+    };
+  });
+  await sendUserOnboardingEmail({
+    to: input.email,
+    displayName: input.displayName,
+    clubName: created.clubName,
+    roleName: created.roleName,
+    temporaryPassword: created.isNewAccount ? input.password : undefined,
   });
   await enqueueNotification({
     tenantId: ctx.tenantId,
     channel: 'email',
     recipient: input.email,
-    subject: 'You have been invited to ClubERP',
+    subject: `Welcome to ${created.clubName} on ClubViYo`,
     body: `Sign in at ${loadConfig().EMAIL_APP_URL}/login`,
   });
-  return created;
+  return { id: created.id, email: created.email };
 }
 
 export async function updateUser(
