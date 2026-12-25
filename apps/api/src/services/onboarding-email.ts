@@ -19,6 +19,13 @@ function escapeHtml(value: string): string {
     .replaceAll("'", '&#39;');
 }
 
+function formatSenderFrom(displayName: string, configuredFrom: string): string {
+  const match = configuredFrom.match(/<([^>]+)>/);
+  const address = (match ? match[1] : configuredFrom).trim();
+  const cleanName = displayName.replace(/[\r\n"<>]/g, '').trim();
+  return cleanName ? `${cleanName} <${address}>` : configuredFrom;
+}
+
 export async function sendUserOnboardingEmail(input: UserOnboardingEmailInput): Promise<{ sent: boolean }> {
   const config = loadConfig();
   const loginUrl = `${config.EMAIL_APP_URL.replace(/\/+$/, '')}/login`;
@@ -110,7 +117,7 @@ export async function sendUserOnboardingEmail(input: UserOnboardingEmailInput): 
   try {
     const resend = new Resend(apiKey);
     const { data, error } = await resend.emails.send({
-      from: config.RESEND_FROM,
+      from: formatSenderFrom(input.clubName, config.RESEND_FROM),
       to: [input.to],
       subject,
       html,

@@ -1,7 +1,17 @@
+import { eq } from 'drizzle-orm';
 import { Resend } from 'resend';
 import { z } from 'zod';
 import { loadConfig } from '../config.js';
 import type { TenantContext } from '../context/tenant.js';
+import { db } from '../db/client.js';
+import { tenants } from '../db/schema/tenants.js';
+
+function formatSenderFrom(displayName: string | undefined, configuredFrom: string): string {
+  const match = configuredFrom.match(/<([^>]+)>/);
+  const address = (match ? match[1] : configuredFrom).trim();
+  const cleanName = (displayName ?? '').replace(/[\r\n"<>]/g, '').trim();
+  return cleanName ? `${cleanName} <${address}>` : configuredFrom;
+}
 
 const pdfAttachmentSchema = z.object({
   filename: z.string().trim().min(1).max(200),
@@ -41,9 +51,10 @@ export async function sendDocumentEmail(ctx: TenantContext, input: SendDocumentE
     return { ok: true, to: toList.join(', '), mode: 'log' as const };
   }
 
+  const [tenantRow] = await db.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, ctx.tenantId)).limit(1);
   const resend = new Resend(apiKey);
   await resend.emails.send({
-    from: config.RESEND_FROM,
+    from: formatSenderFrom(tenantRow?.name, config.RESEND_FROM),
     to: toList,
     cc: input.cc?.length ? input.cc : undefined,
     subject: input.subject,
