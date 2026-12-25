@@ -12,9 +12,7 @@ import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail } from '../lib/ids.js';
 import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
 import { writeAudit } from './audit.js';
-import { enqueueNotification } from './notifications.js';
 import { sendUserOnboardingEmail } from './onboarding-email.js';
-import { loadConfig } from '../config.js';
 
 export async function listUsers(ctx: TenantContext, raw: Record<string, unknown>) {
   const query = parseListQuery(raw, {
@@ -119,13 +117,6 @@ export async function createUser(
     clubName: created.clubName,
     roleName: created.roleName,
     temporaryPassword: created.isNewAccount ? input.password : undefined,
-  });
-  await enqueueNotification({
-    tenantId: ctx.tenantId,
-    channel: 'email',
-    recipient: input.email,
-    subject: `Welcome to ${created.clubName} on ClubViYo`,
-    body: `Sign in at ${loadConfig().EMAIL_APP_URL}/login`,
   });
   return { id: created.id, email: created.email };
 }
