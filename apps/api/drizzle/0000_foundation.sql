@@ -282,6 +282,7 @@ CREATE TABLE players (
   guardian_name text,
   guardian_phone text,
   guardian_email text,
+  family_members jsonb NOT NULL DEFAULT '[]'::jsonb,
   phone text,
   email text,
   photo_data text,
