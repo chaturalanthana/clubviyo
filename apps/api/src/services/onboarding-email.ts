@@ -28,7 +28,10 @@ function formatSenderFrom(displayName: string, configuredFrom: string): string {
 
 export async function sendUserOnboardingEmail(input: UserOnboardingEmailInput): Promise<{ sent: boolean }> {
   const config = loadConfig();
-  const loginUrl = `${config.EMAIL_APP_URL.replace(/\/+$/, '')}/login`;
+  const appBase = config.EMAIL_APP_URL.replace(/\/+$/, '');
+  const loginUrl = `${appBase}/login`;
+  const logoBase = /^https:\/\/(?!localhost|127\.0\.0\.1)/i.test(appBase) ? appBase : 'https://clubviyo.com';
+  const logoUrl = `${logoBase}/logos/clubviyo-horizontal-color.png`;
   const subject = `Welcome to ${input.clubName} on ClubViYo`;
 
   const textLines = [
@@ -54,6 +57,7 @@ export async function sendUserOnboardingEmail(input: UserOnboardingEmailInput): 
   const safeEmail = escapeHtml(input.to);
   const safePassword = input.temporaryPassword ? escapeHtml(input.temporaryPassword) : null;
   const safeLoginUrl = escapeHtml(loginUrl);
+  const safeLogoUrl = escapeHtml(logoUrl);
 
   const html = `<!doctype html>
 <html lang="en">
@@ -61,6 +65,13 @@ export async function sendUserOnboardingEmail(input: UserOnboardingEmailInput): 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5f7;padding:32px 16px;">
       <tr>
         <td align="center">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;margin:0 0 20px;">
+            <tr>
+              <td align="center" style="padding:0 0 4px;">
+                <img src="${safeLogoUrl}" alt="ClubViYo" height="36" style="display:block;height:36px;width:auto;border:0;outline:none;text-decoration:none;" />
+              </td>
+            </tr>
+          </table>
           <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e7eb;">
             <tr>
               <td style="background:#120e33;padding:28px 32px;">
