@@ -72,6 +72,7 @@ export function createApp() {
   });
 
   app.use(healthRouter);
+  app.use('/v1', healthRouter);
   app.use('/v1/auth', authLimiter, authRouter);
   app.use('/v1/platform', authLimiter, platformRouter);
 

@@ -7,6 +7,10 @@ healthRouter.get('/healthz', (_req, res) => {
   res.json({ status: 'ok' });
 });
 
+healthRouter.get('/health', (_req, res) => {
+  res.json({ status: 'ok' });
+});
+
 healthRouter.get('/readyz', async (_req, res, next) => {
   try {
     await pingDatabase();
