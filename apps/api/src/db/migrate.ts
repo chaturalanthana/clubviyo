@@ -81,5 +81,8 @@ export async function runMigrations(connectionString: string): Promise<void> {
     }
   }
 
+  await pool.query(
+    `ALTER TABLE public.users ADD COLUMN IF NOT EXISTS must_change_password boolean NOT NULL DEFAULT false`,
+  );
   await pool.end();
 }

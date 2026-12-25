@@ -20,6 +20,13 @@ export const resetPasswordRequestSchema = z
   })
   .strict();
 
+export const changePasswordRequestSchema = z
+  .object({
+    currentPassword: z.string().min(8).max(200),
+    newPassword: z.string().min(10).max(200),
+  })
+  .strict();
+
 export const membershipSchema = z.object({
   tenantId: z.string().uuid(),
   tenantName: z.string(),
@@ -33,6 +40,7 @@ export const meResponseSchema = z.object({
     id: z.string().uuid(),
     email: z.string().email(),
     displayName: z.string(),
+    mustChangePassword: z.boolean().optional(),
   }),
   memberships: z.array(membershipSchema),
 });
@@ -40,6 +48,7 @@ export const meResponseSchema = z.object({
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 export type ForgotPasswordRequest = z.infer<typeof forgotPasswordRequestSchema>;
 export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
+export type ChangePasswordRequest = z.infer<typeof changePasswordRequestSchema>;
 export type MembershipDto = z.infer<typeof membershipSchema>;
 export type MeResponse = z.infer<typeof meResponseSchema>;
 

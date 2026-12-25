@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import {
+  changePasswordRequestSchema,
   forgotPasswordRequestSchema,
   loginRequestSchema,
   resetPasswordRequestSchema,
@@ -8,7 +9,7 @@ import { loadConfig } from '../config.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { validateBody } from '../middleware/validate.js';
 import { REFRESH_COOKIE } from '../lib/tokens.js';
-import { login, logout, refreshSession, requestPasswordReset, resetPassword } from '../services/auth.js';
+import { changePassword, login, logout, refreshSession, requestPasswordReset, resetPassword } from '../services/auth.js';
 import { listMembershipsForUser } from '../repositories/rbac.js';
 import { findActiveUser } from '../repositories/sessions.js';
 import { Errors } from '../errors/app-error.js';
@@ -71,9 +72,24 @@ authRouter.get('/me', authenticate, async (req, res, next) => {
     const user = await findActiveUser(req.auth.userId);
     if (!user) throw Errors.unauthenticated();
     res.json({
-      user: { id: user.id, email: user.email, displayName: user.displayName },
+      user: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        mustChangePassword: Boolean(user.mustChangePassword),
+      },
       memberships: await listMembershipsForUser(user.id),
     });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/change-password', authenticate, validateBody(changePasswordRequestSchema), async (req, res, next) => {
+  try {
+    if (!req.auth || req.auth.platformAdminId) throw Errors.unauthenticated();
+    await changePassword(req.auth.userId, req.body.currentPassword, req.body.newPassword);
+    res.json({ ok: true });
   } catch (error) {
     next(error);
   }

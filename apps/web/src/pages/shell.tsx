@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { AppShell, type NavModule } from '@cluberp/ui';
 import { api } from '../api.js';
 import { useAuth } from '../auth.js';
+import { FirstLoginPasswordGate } from '../components/first-login-password-gate.js';
 import { icons } from '../nav-icons.js';
 
 const SPORT_LABELS: Record<string, string> = {
@@ -168,6 +169,27 @@ export function Shell() {
   const clubSettingName = clubSettings.data?.legalName ?? clubSettings.data?.name;
   const headerClubName =
     typeof clubSettingName === 'string' && clubSettingName.trim() ? clubSettingName.trim() : auth.membership?.tenantName;
+  if (auth.me?.user.mustChangePassword && auth.accessToken && auth.tenantId) {
+    const currentMe = auth.me;
+    const token = auth.accessToken;
+    const tenantId = auth.tenantId;
+    return (
+      <FirstLoginPasswordGate
+        email={currentMe.user.email}
+        onCompleted={async () => {
+          auth.setSession(token, tenantId, {
+            ...currentMe,
+            user: { ...currentMe.user, mustChangePassword: false },
+          });
+        }}
+        onLogout={async () => {
+          await api('/v1/auth/logout', { method: 'POST' }).catch(() => {});
+          auth.clear();
+        }}
+      />
+    );
+  }
+
   return (
     <AppShell
       title="ClubViYo"
