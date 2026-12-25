@@ -1,0 +1,48 @@
+import { z } from 'zod';
+
+export const loginRequestSchema = z
+  .object({
+    email: z.string().email().max(320),
+    password: z.string().min(8).max(200),
+  })
+  .strict();
+
+export const forgotPasswordRequestSchema = z
+  .object({
+    email: z.string().email().max(320),
+  })
+  .strict();
+
+export const resetPasswordRequestSchema = z
+  .object({
+    token: z.string().min(20).max(200),
+    password: z.string().min(10).max(200),
+  })
+  .strict();
+
+export const membershipSchema = z.object({
+  tenantId: z.string().uuid(),
+  tenantName: z.string(),
+  roleId: z.string().uuid(),
+  roleKey: z.string(),
+  permissions: z.array(z.string()),
+});
+
+export const meResponseSchema = z.object({
+  user: z.object({
+    id: z.string().uuid(),
+    email: z.string().email(),
+    displayName: z.string(),
+  }),
+  memberships: z.array(membershipSchema),
+});
+
+export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type ForgotPasswordRequest = z.infer<typeof forgotPasswordRequestSchema>;
+export type ResetPasswordRequest = z.infer<typeof resetPasswordRequestSchema>;
+export type MembershipDto = z.infer<typeof membershipSchema>;
+export type MeResponse = z.infer<typeof meResponseSchema>;
+
+export const TENANT_HEADER = 'x-tenant-id';
+export const IDEMPOTENCY_HEADER = 'idempotency-key';
+export const CORRELATION_HEADER = 'x-correlation-id';

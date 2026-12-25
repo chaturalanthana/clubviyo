@@ -1,0 +1,97 @@
+import { Router } from 'express';
+import {
+  forgotPasswordRequestSchema,
+  loginRequestSchema,
+  resetPasswordRequestSchema,
+} from '@cluberp/shared';
+import { loadConfig } from '../config.js';
+import { authenticate } from '../middleware/authenticate.js';
+import { validateBody } from '../middleware/validate.js';
+import { REFRESH_COOKIE } from '../lib/tokens.js';
+import { login, logout, refreshSession, requestPasswordReset, resetPassword } from '../services/auth.js';
+import { listMembershipsForUser } from '../repositories/rbac.js';
+import { findActiveUser } from '../repositories/sessions.js';
+import { Errors } from '../errors/app-error.js';
+
+export const authRouter = Router();
+
+function cookieOptions() {
+  const config = loadConfig();
+  return {
+    httpOnly: true,
+    secure: config.COOKIE_SECURE || config.isProd,
+    sameSite: config.COOKIE_SAMESITE,
+    path: '/v1/auth',
+    maxAge: 14 * 24 * 60 * 60 * 1000,
+  } as const;
+}
+
+authRouter.post('/login', validateBody(loginRequestSchema), async (req, res, next) => {
+  try {
+    const result = await login({
+      email: req.body.email,
+      password: req.body.password,
+      userAgent: req.header('user-agent'),
+      ip: req.ip,
+    });
+    res.cookie(REFRESH_COOKIE, result.refreshToken, cookieOptions());
+    res.json({
+      accessToken: result.accessToken,
+      user: result.user,
+      memberships: result.memberships,
+      tenantId: result.tenantId,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/refresh', async (req, res, next) => {
+  try {
+    const result = await refreshSession(req.cookies?.[REFRESH_COOKIE]);
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/logout', async (req, res, next) => {
+  try {
+    await logout(req.cookies?.[REFRESH_COOKIE]);
+    res.clearCookie(REFRESH_COOKIE, { path: '/v1/auth' });
+    res.status(204).end();
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.get('/me', authenticate, async (req, res, next) => {
+  try {
+    if (!req.auth || req.auth.platformAdminId) throw Errors.unauthenticated();
+    const user = await findActiveUser(req.auth.userId);
+    if (!user) throw Errors.unauthenticated();
+    res.json({
+      user: { id: user.id, email: user.email, displayName: user.displayName },
+      memberships: await listMembershipsForUser(user.id),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/forgot-password', validateBody(forgotPasswordRequestSchema), async (req, res, next) => {
+  try {
+    res.json(await requestPasswordReset(req.body.email));
+  } catch (error) {
+    next(error);
+  }
+});
+
+authRouter.post('/reset-password', validateBody(resetPasswordRequestSchema), async (req, res, next) => {
+  try {
+    await resetPassword(req.body.token, req.body.password);
+    res.json({ message: 'Password updated.' });
+  } catch (error) {
+    next(error);
+  }
+});

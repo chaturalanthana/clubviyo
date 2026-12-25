@@ -1,0 +1,1554 @@
+import {
+  NAMED_REGISTRIES,
+  addBillingCycle,
+  resolveMemberStatus,
+  type NamedRegistryKey,
+} from '@cluberp/shared';
+import { and, desc, eq, ilike, sql } from 'drizzle-orm';
+import type { TenantContext } from '../context/tenant.js';
+import { withTenantTransaction } from '../db/tenant-tx.js';
+import type { DbTx } from '../db/types.js';
+import {
+  documentSequences,
+  membershipPlans,
+  namedRegistryTables,
+  seasons,
+} from '../db/schema/master-data.js';
+import { members, subscriptionDues, subscriptionPayments, subscriptions } from '../db/schema/members.js';
+import { expenses, income } from '../db/schema/finance.js';
+import {
+  fixtures,
+  injuries,
+  matchEvents,
+  matchResults,
+  matchSquad,
+  players,
+  squads,
+  staff,
+  staffSquads,
+  trainingAttendance,
+  trainingSessions,
+} from '../db/schema/rugby.js';
+import { tenantSettings } from '../db/schema/tenants.js';
+import { Errors } from '../errors/app-error.js';
+import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
+import { newId } from '../lib/ids.js';
+import { writeAudit } from './audit.js';
+import { enqueueNotification } from './notifications.js';
+import { nextCode, nextDocumentNumber, searchText } from './sequences.js';
+
+function todayIso() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function money(value: string | number | null | undefined) {
+  return Number(value ?? 0).toFixed(2);
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(value: string) {
+  return UUID_RE.test(value);
+}
+
+export async function listNamed(ctx: TenantContext, key: NamedRegistryKey, raw: Record<string, unknown>) {
+  const registry = NAMED_REGISTRIES.find((item) => item.key === key);
+  if (!registry) throw Errors.notFound('Registry not found.');
+  const table = namedRegistryTables[key];
+  const query = parseListQuery(raw, {
+    allowedSortFields: ['createdAt', 'name', 'code'],
+    allowedFilterKeys: ['status'],
+    defaultSort: 'createdAt.desc',
+    pagination: 'offset',
+  });
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const filters = [eq(table.tenantId, ctx.tenantId)];
+    if (query.filters.status) filters.push(eq(table.status, query.filters.status));
+    if (query.search) filters.push(ilike(table.searchText, `%${query.search.toLowerCase()}%`));
+    const rows = await tx
+      .select()
+      .from(table)
+      .where(and(...filters))
+      .orderBy(desc(table.createdAt))
+      .limit(query.limit + 1)
+      .offset(query.offset);
+    const sliced = pageSlice(rows, query.limit);
+    return listResponse({
+      items: sliced.items.map((row) => ({
+        id: row.id,
+        code: row.code,
+        name: row.name,
+        status: row.status,
+        createdAt: row.createdAt.toISOString(),
+      })),
+      limit: query.limit,
+      offset: query.offset,
+      total: sliced.items.length + query.offset + (sliced.hasMore ? 1 : 0),
+      sort: query.sort,
+      filters: query.filters,
+      hasMore: sliced.hasMore,
+    });
+  });
+}
+
+export async function nextNamedCode(ctx: TenantContext, key: NamedRegistryKey) {
+  const registry = NAMED_REGISTRIES.find((item) => item.key === key);
+  if (!registry) throw Errors.notFound();
+  return withTenantTransaction(ctx.tenantId, async (tx) => ({
+    code: await nextCode(tx, ctx.tenantId, key, registry.prefix),
+  }));
+}
+
+export async function createNamed(ctx: TenantContext, key: NamedRegistryKey, name: string) {
+  const registry = NAMED_REGISTRIES.find((item) => item.key === key);
+  if (!registry) throw Errors.notFound();
+  const table = namedRegistryTables[key];
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const code = await nextCode(tx, ctx.tenantId, key, registry.prefix);
+    const [row] = await tx
+      .insert(table)
+      .values({ id: newId(), tenantId: ctx.tenantId, code, name, searchText: name.toLowerCase() })
+      .returning();
+    await writeAudit(tx, ctx, { action: 'create', entityType: key, entityId: row!.id, entityLabel: name });
+    return row;
+  });
+}
+
+export async function updateNamed(
+  ctx: TenantContext,
+  key: NamedRegistryKey,
+  id: string,
+  input: { name?: string; status?: string },
+) {
+  const table = namedRegistryTables[key];
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx
+      .update(table)
+      .set({
+        ...(input.name ? { name: input.name, searchText: input.name.toLowerCase() } : {}),
+        ...(input.status ? { status: input.status } : {}),
+        updatedAt: new Date(),
+      })
+      .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)))
+      .returning();
+    if (!row) throw Errors.notFound();
+    return row;
+  });
+}
+
+export async function deleteNamed(ctx: TenantContext, key: NamedRegistryKey, id: string) {
+  const table = namedRegistryTables[key];
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    try {
+      await tx.delete(table).where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)));
+    } catch {
+      await tx
+        .update(table)
+        .set({ status: 'inactive', updatedAt: new Date() })
+        .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)));
+    }
+  });
+}
+
+export async function getClubSettings(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, ctx.tenantId)).limit(1);
+    if (!row) throw Errors.notFound('Club settings not found.');
+    return row;
+  });
+}
+
+export async function updateClubSettings(ctx: TenantContext, input: Record<string, unknown>) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx
+      .update(tenantSettings)
+      .set({ ...input, updatedAt: new Date() } as typeof tenantSettings.$inferInsert)
+      .where(eq(tenantSettings.tenantId, ctx.tenantId))
+      .returning();
+    return row;
+  });
+}
+
+export async function listSeasons(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, (tx) =>
+    tx.select().from(seasons).where(eq(seasons.tenantId, ctx.tenantId)).orderBy(desc(seasons.createdAt)),
+  );
+}
+
+export async function saveSeason(
+  ctx: TenantContext,
+  input: { name: string; startDate: string; endDate: string; status?: string },
+  id?: string,
+) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    if (id) {
+      const [row] = await tx
+        .update(seasons)
+        .set({ ...input, updatedAt: new Date() })
+        .where(and(eq(seasons.id, id), eq(seasons.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const code = await nextCode(tx, ctx.tenantId, 'seasons', 'SEA');
+    const [row] = await tx.insert(seasons).values({ id: newId(), tenantId: ctx.tenantId, code, ...input }).returning();
+    return row;
+  });
+}
+
+export async function listPlans(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, (tx) =>
+    tx.select().from(membershipPlans).where(eq(membershipPlans.tenantId, ctx.tenantId)).orderBy(desc(membershipPlans.createdAt)),
+  );
+}
+
+export async function savePlan(
+  ctx: TenantContext,
+  input: { name: string; fee: string; billingCycle: string; graceDays: number; status?: string },
+  id?: string,
+) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    if (id) {
+      const [row] = await tx
+        .update(membershipPlans)
+        .set({ ...input, updatedAt: new Date() })
+        .where(and(eq(membershipPlans.id, id), eq(membershipPlans.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const code = await nextCode(tx, ctx.tenantId, 'plans', 'PLN');
+    const [row] = await tx
+      .insert(membershipPlans)
+      .values({ id: newId(), tenantId: ctx.tenantId, code, ...input })
+      .returning();
+    return row;
+  });
+}
+
+async function memberStatus(tx: DbTx, tenantId: string, memberId: string) {
+  const [sub] = await tx
+    .select()
+    .from(subscriptions)
+    .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.memberId, memberId)))
+    .orderBy(desc(subscriptions.endDate))
+    .limit(1);
+  if (!sub) return { status: 'lapsed' as const, subscription: null, plan: null, due: null };
+  const [plan] = await tx.select().from(membershipPlans).where(eq(membershipPlans.id, sub.planId)).limit(1);
+  const [due] = await tx
+    .select()
+    .from(subscriptionDues)
+    .where(and(eq(subscriptionDues.subscriptionId, sub.id), eq(subscriptionDues.status, 'unpaid')))
+    .orderBy(desc(subscriptionDues.dueDate))
+    .limit(1);
+  const status = resolveMemberStatus({
+    today: todayIso(),
+    endDate: sub.endDate,
+    graceDays: plan?.graceDays ?? 0,
+    hasUnpaidDue: Boolean(due),
+    dueDate: due?.dueDate ?? null,
+  });
+  return { status, subscription: sub, plan, due };
+}
+
+export async function listMembers(ctx: TenantContext, raw: Record<string, unknown>) {
+  const query = parseListQuery(raw, {
+    allowedSortFields: ['createdAt', 'lastName'],
+    allowedFilterKeys: ['status'],
+    defaultSort: 'createdAt.desc',
+    pagination: 'offset',
+  });
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const filters = [eq(members.tenantId, ctx.tenantId)];
+    if (query.search) filters.push(ilike(members.searchText, `%${query.search.toLowerCase()}%`));
+    const rows = await tx
+      .select()
+      .from(members)
+      .where(and(...filters))
+      .orderBy(desc(members.createdAt))
+      .limit(query.limit + 1)
+      .offset(query.offset);
+    const sliced = pageSlice(rows, query.limit);
+    const items = [];
+    for (const row of sliced.items) {
+      const computed = await memberStatus(tx, ctx.tenantId, row.id);
+      if (query.filters.status && computed.status !== query.filters.status) continue;
+      items.push({
+        ...row,
+        subscriptionStatus: computed.status,
+        planName: computed.plan?.name ?? null,
+        endDate: computed.subscription?.endDate ?? null,
+        createdAt: row.createdAt.toISOString(),
+      });
+    }
+    return listResponse({
+      items,
+      limit: query.limit,
+      offset: query.offset,
+      sort: query.sort,
+      filters: query.filters,
+      hasMore: sliced.hasMore,
+    });
+  });
+}
+
+export async function getMember(ctx: TenantContext, idOrCode: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(members)
+      .where(
+        and(
+          isUuid(idOrCode) ? eq(members.id, idOrCode) : eq(members.code, idOrCode.toUpperCase()),
+          eq(members.tenantId, ctx.tenantId),
+        ),
+      )
+      .limit(1);
+    if (!row) throw Errors.notFound('Member not found.');
+    const computed = await memberStatus(tx, ctx.tenantId, row.id);
+    const dues = await tx
+      .select()
+      .from(subscriptionDues)
+      .where(and(eq(subscriptionDues.tenantId, ctx.tenantId), eq(subscriptionDues.memberId, row.id)))
+      .orderBy(desc(subscriptionDues.dueDate));
+    const payments = await tx
+      .select()
+      .from(subscriptionPayments)
+      .where(and(eq(subscriptionPayments.tenantId, ctx.tenantId), eq(subscriptionPayments.memberId, row.id)))
+      .orderBy(desc(subscriptionPayments.createdAt));
+    return { ...row, ...computed, dues, payments };
+  });
+}
+
+export async function saveMember(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const firstName = String(input.firstName ?? '');
+    const lastName = String(input.lastName ?? '');
+    const payload = {
+      firstName,
+      lastName,
+      email: (input.email as string) || null,
+      phone: (input.phone as string) || null,
+      address: (input.address as string) || null,
+      designation: (input.designation as string) || null,
+      company: (input.company as string) || null,
+      batchYear: typeof input.batchYear === 'number' ? input.batchYear : null,
+      photoData: (input.photoData as string) || null,
+      joinedOn: (input.joinedOn as string) || todayIso(),
+      emailOptIn: input.emailOptIn !== false,
+      smsOptIn: input.smsOptIn !== false,
+      status: (input.status as string) || 'active',
+      searchText: searchText(firstName, lastName, input.email as string, input.phone as string),
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(members)
+        .set(payload)
+        .where(and(eq(members.id, id), eq(members.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const code = await nextCode(tx, ctx.tenantId, 'members', 'MEM');
+    const [row] = await tx
+      .insert(members)
+      .values({ id: newId(), tenantId: ctx.tenantId, code, ...payload })
+      .returning();
+    return row;
+  });
+}
+
+export async function assignSubscription(ctx: TenantContext, memberId: string, planId: string, startDate: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [plan] = await tx
+      .select()
+      .from(membershipPlans)
+      .where(and(eq(membershipPlans.id, planId), eq(membershipPlans.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!plan) throw Errors.notFound('Plan not found.');
+    const endDate = addBillingCycle(startDate, plan.billingCycle as 'monthly' | 'quarterly' | 'annual');
+    const subscriptionId = newId();
+    await tx.insert(subscriptions).values({
+      id: subscriptionId,
+      tenantId: ctx.tenantId,
+      memberId,
+      planId,
+      startDate,
+      endDate,
+    });
+    await tx.insert(subscriptionDues).values({
+      id: newId(),
+      tenantId: ctx.tenantId,
+      memberId,
+      subscriptionId,
+      amount: plan.fee,
+      dueDate: startDate,
+    });
+    return { subscriptionId, endDate };
+  });
+}
+
+async function ensureIncomeCategory(tx: DbTx, tenantId: string) {
+  const { incomeCategories } = await import('../db/schema/master-data.js');
+  const [row] = await tx
+    .select()
+    .from(incomeCategories)
+    .where(and(eq(incomeCategories.tenantId, tenantId), eq(incomeCategories.name, 'Subscriptions')))
+    .limit(1);
+  if (row) return row.id;
+  const id = newId();
+  await tx.insert(incomeCategories).values({
+    id,
+    tenantId,
+    code: 'INC-SUB',
+    name: 'Subscriptions',
+    searchText: 'subscriptions',
+  });
+  return id;
+}
+
+export async function payDue(
+  ctx: TenantContext,
+  dueId: string,
+  input: { amount: string; paidOn: string; paymentMethodId?: string | null; notes?: string | null },
+) {
+  const result = await withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [due] = await tx
+      .select()
+      .from(subscriptionDues)
+      .where(and(eq(subscriptionDues.id, dueId), eq(subscriptionDues.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!due) throw Errors.notFound('Due not found.');
+    if (due.status === 'paid') throw Errors.invalidState('This due is already paid.');
+    const categoryId = await ensureIncomeCategory(tx, ctx.tenantId);
+    const receiptNumber = await nextDocumentNumber(tx, ctx.tenantId, 'income', 'RCP');
+    const incomeId = newId();
+    await tx.insert(income).values({
+      id: incomeId,
+      tenantId: ctx.tenantId,
+      receiptNumber,
+      categoryId,
+      source: 'Subscription payment',
+      memberId: due.memberId,
+      amount: input.amount,
+      receivedOn: input.paidOn,
+      paymentMethodId: input.paymentMethodId ?? null,
+      notes: input.notes ?? null,
+    });
+    await tx.insert(subscriptionPayments).values({
+      id: newId(),
+      tenantId: ctx.tenantId,
+      memberId: due.memberId,
+      dueId,
+      amount: input.amount,
+      paidOn: input.paidOn,
+      paymentMethodId: input.paymentMethodId ?? null,
+      incomeId,
+      notes: input.notes ?? null,
+    });
+    await tx.update(subscriptionDues).set({ status: 'paid', updatedAt: new Date() }).where(eq(subscriptionDues.id, dueId));
+    const [member] = await tx.select().from(members).where(eq(members.id, due.memberId)).limit(1);
+    return { incomeId, receiptNumber, member };
+  });
+  if (result.member?.email && result.member.emailOptIn) {
+    await enqueueNotification({
+      tenantId: ctx.tenantId,
+      channel: 'email',
+      recipient: result.member.email,
+      subject: 'Payment receipt',
+      body: `Thank you. Receipt ${result.receiptNumber} for ${input.amount} has been recorded.`,
+    });
+  }
+  if (result.member?.phone && result.member.smsOptIn) {
+    await enqueueNotification({
+      tenantId: ctx.tenantId,
+      channel: 'sms',
+      recipient: result.member.phone,
+      body: `ClubERP: payment of ${input.amount} received. Receipt ${result.receiptNumber}.`,
+    });
+  }
+  return result;
+}
+
+export async function importMembers(ctx: TenantContext, csv: string) {
+  const lines = csv.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const [, ...rows] = lines;
+  let created = 0;
+  for (const line of rows) {
+    const [firstName, lastName, email, phone] = line.split(',').map((part) => part.trim());
+    if (!firstName || !lastName) continue;
+    await saveMember(ctx, { firstName, lastName, email, phone });
+    created += 1;
+  }
+  return { created };
+}
+
+export async function exportMembersCsv(ctx: TenantContext) {
+  const list = await listMembers(ctx, { limit: 100, offset: 0 });
+  const header = 'code,firstName,lastName,email,phone,status';
+  const body = list.items
+    .map((row) => [row.code, row.firstName, row.lastName, row.email ?? '', row.phone ?? '', row.subscriptionStatus].join(','))
+    .join('\n');
+  return `${header}\n${body}`;
+}
+
+async function listEntity<T extends { tenantId: unknown }>(
+  ctx: TenantContext,
+  table: { tenantId: unknown },
+  raw: Record<string, unknown>,
+  searchColumn?: unknown,
+) {
+  const query = parseListQuery(raw, {
+    allowedSortFields: ['createdAt'],
+    allowedFilterKeys: ['status'],
+    defaultSort: 'createdAt.desc',
+    pagination: 'offset',
+  });
+  return { query, table, searchColumn };
+}
+
+export async function listPlayers(ctx: TenantContext, raw: Record<string, unknown>) {
+  const query = parseListQuery(raw, {
+    allowedSortFields: ['createdAt'],
+    allowedFilterKeys: ['status', 'squadId'],
+    defaultSort: 'createdAt.desc',
+    pagination: 'offset',
+  });
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const filters = [eq(players.tenantId, ctx.tenantId)];
+    if (query.filters.status) filters.push(eq(players.status, query.filters.status));
+    if (query.filters.squadId) filters.push(eq(players.squadId, query.filters.squadId));
+    if (query.search) filters.push(ilike(players.searchText, `%${query.search.toLowerCase()}%`));
+    const rows = await tx
+      .select()
+      .from(players)
+      .where(and(...filters))
+      .orderBy(desc(players.createdAt))
+      .limit(query.limit + 1)
+      .offset(query.offset);
+    const sliced = pageSlice(rows, query.limit);
+    return listResponse({
+      items: sliced.items.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })),
+      limit: query.limit,
+      offset: query.offset,
+      sort: query.sort,
+      filters: query.filters,
+      hasMore: sliced.hasMore,
+    });
+  });
+}
+
+export async function getPlayer(ctx: TenantContext, idOrCode: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx
+      .select()
+      .from(players)
+      .where(
+        and(
+          isUuid(idOrCode) ? eq(players.id, idOrCode) : eq(players.code, idOrCode.toUpperCase()),
+          eq(players.tenantId, ctx.tenantId),
+        ),
+      )
+      .limit(1);
+    if (!row) throw Errors.notFound('Player not found.');
+    const injuryRows = await tx.select().from(injuries).where(eq(injuries.playerId, row.id)).orderBy(desc(injuries.occurredOn));
+    const attendance = await tx.select().from(trainingAttendance).where(eq(trainingAttendance.playerId, row.id));
+    const matches = await tx.select().from(matchSquad).where(eq(matchSquad.playerId, row.id));
+    return { ...row, injuries: injuryRows, attendance, matches };
+  });
+}
+
+export async function savePlayer(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const firstName = String(input.firstName ?? '');
+    const lastName = String(input.lastName ?? '');
+    const familyMembers = Array.isArray(input.familyMembers)
+      ? (input.familyMembers as Array<{ id: string; name: string; relationship: string; phone: string; email: string }>)
+      : [];
+    const primaryFamily = familyMembers[0];
+    const payload = {
+      firstName,
+      lastName,
+      dateOfBirth: (input.dateOfBirth as string) || null,
+      positionId: (input.positionId as string) || null,
+      squadId: (input.squadId as string) || null,
+      heightCm: input.heightCm ? Number(input.heightCm) : null,
+      weightKg: input.weightKg ? String(input.weightKg) : null,
+      medicalNotes: (input.medicalNotes as string) || null,
+      guardianName: primaryFamily?.name || (input.guardianName as string) || null,
+      guardianPhone: primaryFamily?.phone || (input.guardianPhone as string) || null,
+      guardianEmail: primaryFamily?.email || (input.guardianEmail as string) || null,
+      familyMembers,
+      phone: (input.phone as string) || null,
+      email: (input.email as string) || null,
+      photoData: (input.photoData as string) || null,
+      documents: Array.isArray(input.documents) ? input.documents : [],
+      status: (input.status as string) || 'active',
+      searchText: searchText(firstName, lastName),
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(players)
+        .set(payload)
+        .where(
+          and(
+            isUuid(id) ? eq(players.id, id) : eq(players.code, id.toUpperCase()),
+            eq(players.tenantId, ctx.tenantId),
+          ),
+        )
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const code = await nextCode(tx, ctx.tenantId, 'players', 'PLY');
+    const [row] = await tx.insert(players).values({ id: newId(), tenantId: ctx.tenantId, code, ...payload }).returning();
+    return row;
+  });
+}
+
+export async function listSquads(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, (tx) =>
+    tx.select().from(squads).where(eq(squads.tenantId, ctx.tenantId)).orderBy(desc(squads.createdAt)),
+  );
+}
+
+export async function getSquad(ctx: TenantContext, idOrCode: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [squad] = await tx
+      .select()
+      .from(squads)
+      .where(
+        and(
+          isUuid(idOrCode) ? eq(squads.id, idOrCode) : eq(squads.code, idOrCode.toUpperCase()),
+          eq(squads.tenantId, ctx.tenantId),
+        ),
+      )
+      .limit(1);
+    if (!squad) throw Errors.notFound('Squad not found.');
+    const allPlayers = await tx
+      .select({
+        id: players.id,
+        code: players.code,
+        firstName: players.firstName,
+        lastName: players.lastName,
+        positionId: players.positionId,
+        squadId: players.squadId,
+        phone: players.phone,
+        status: players.status,
+      })
+      .from(players)
+      .where(eq(players.tenantId, ctx.tenantId))
+      .orderBy(players.firstName, players.lastName);
+    const positionRows = await tx
+      .select({ id: namedRegistryTables['player-positions'].id, name: namedRegistryTables['player-positions'].name })
+      .from(namedRegistryTables['player-positions'])
+      .where(eq(namedRegistryTables['player-positions'].tenantId, ctx.tenantId))
+      .orderBy(namedRegistryTables['player-positions'].name);
+    const positionNames = new Map(positionRows.map((row) => [row.id, row.name]));
+    const squadRows = await tx
+      .select({ id: squads.id, name: squads.name })
+      .from(squads)
+      .where(eq(squads.tenantId, ctx.tenantId));
+    const squadNames = new Map(squadRows.map((row) => [row.id, row.name]));
+    return {
+      squad,
+      positions: positionRows,
+      players: allPlayers.map((p) => ({
+        ...p,
+        positionName: lookup(positionNames, p.positionId),
+        squadName: p.squadId ? (squadNames.get(p.squadId) ?? '') : '',
+      })),
+    };
+  });
+}
+
+export async function setSquadPlayers(
+  ctx: TenantContext,
+  idOrCode: string,
+  playerIds: string[],
+  positions?: Record<string, string | null>,
+) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [squad] = await tx
+      .select()
+      .from(squads)
+      .where(
+        and(
+          isUuid(idOrCode) ? eq(squads.id, idOrCode) : eq(squads.code, idOrCode.toUpperCase()),
+          eq(squads.tenantId, ctx.tenantId),
+        ),
+      )
+      .limit(1);
+    if (!squad) throw Errors.notFound('Squad not found.');
+    const selected = new Set(playerIds.filter((id) => isUuid(id)));
+    const current = await tx
+      .select({ id: players.id })
+      .from(players)
+      .where(and(eq(players.tenantId, ctx.tenantId), eq(players.squadId, squad.id)));
+    for (const row of current) {
+      if (!selected.has(row.id)) {
+        await tx
+          .update(players)
+          .set({ squadId: null, updatedAt: new Date() })
+          .where(and(eq(players.id, row.id), eq(players.tenantId, ctx.tenantId)));
+      }
+    }
+    for (const playerId of selected) {
+      await tx
+        .update(players)
+        .set({ squadId: squad.id, updatedAt: new Date() })
+        .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)));
+    }
+    if (positions && typeof positions === 'object') {
+      for (const [playerId, positionId] of Object.entries(positions)) {
+        if (!isUuid(playerId)) continue;
+        const validPos = positionId && isUuid(positionId) ? positionId : null;
+        await tx
+          .update(players)
+          .set({ positionId: validPos, updatedAt: new Date() })
+          .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)));
+      }
+    }
+    return { squadId: squad.id, count: selected.size };
+  });
+}
+
+export async function saveSquad(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const payload = {
+      name: String(input.name ?? ''),
+      ageGroupId: (input.ageGroupId as string) || null,
+      seasonId: (input.seasonId as string) || null,
+      status: (input.status as string) || 'active',
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(squads)
+        .set(payload)
+        .where(and(eq(squads.id, id), eq(squads.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const code = await nextCode(tx, ctx.tenantId, 'squads', 'SQD');
+    const [row] = await tx.insert(squads).values({ id: newId(), tenantId: ctx.tenantId, code, ...payload }).returning();
+    return row;
+  });
+}
+
+export async function listStaff(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const rows = await tx.select().from(staff).where(eq(staff.tenantId, ctx.tenantId)).orderBy(desc(staff.createdAt));
+    const links = await tx.select().from(staffSquads).where(eq(staffSquads.tenantId, ctx.tenantId));
+    return rows.map((row) => ({ ...row, squadIds: links.filter((link) => link.staffId === row.id).map((link) => link.squadId) }));
+  });
+}
+
+export async function getStaff(ctx: TenantContext, idOrCode: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const isUuid = UUID_RE.test(idOrCode);
+    const [row] = await tx
+      .select()
+      .from(staff)
+      .where(and(isUuid ? eq(staff.id, idOrCode) : eq(staff.code, idOrCode), eq(staff.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!row) throw Errors.notFound();
+    const links = await tx
+      .select()
+      .from(staffSquads)
+      .where(and(eq(staffSquads.staffId, row.id), eq(staffSquads.tenantId, ctx.tenantId)));
+    return { ...row, squadIds: links.map((link) => link.squadId) };
+  });
+}
+
+export async function saveStaff(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const firstName = String(input.firstName ?? '');
+    const lastName = String(input.lastName ?? '');
+    const payload: Record<string, unknown> = {
+      firstName,
+      lastName,
+      staffRoleId: (input.staffRoleId as string) || null,
+      phone: (input.phone as string) || null,
+      email: (input.email as string) || null,
+      status: (input.status as string) || 'active',
+      searchText: searchText(firstName, lastName),
+      updatedAt: new Date(),
+    };
+    if (Array.isArray(input.documents)) {
+      payload.documents = input.documents;
+    }
+    let staffId = id;
+    if (id) {
+      const isUuid = UUID_RE.test(id);
+      const [row] = await tx
+        .update(staff)
+        .set(payload)
+        .where(and(isUuid ? eq(staff.id, id) : eq(staff.code, id), eq(staff.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      staffId = row.id;
+    } else {
+      staffId = newId();
+      const code = await nextCode(tx, ctx.tenantId, 'staff', 'STF');
+      await tx.insert(staff).values({
+        id: staffId,
+        tenantId: ctx.tenantId,
+        code,
+        firstName,
+        lastName,
+        staffRoleId: (input.staffRoleId as string) || null,
+        phone: (input.phone as string) || null,
+        email: (input.email as string) || null,
+        documents: Array.isArray(input.documents) ? (input.documents as Record<string, unknown>[]) : [],
+        status: (input.status as string) || 'active',
+        searchText: searchText(firstName, lastName),
+        updatedAt: new Date(),
+      });
+    }
+    if (Array.isArray(input.squadIds) && staffId) {
+      await tx.delete(staffSquads).where(eq(staffSquads.staffId, staffId));
+      for (const squadId of input.squadIds as string[]) {
+        await tx.insert(staffSquads).values({ tenantId: ctx.tenantId, staffId, squadId });
+      }
+    }
+    return { id: staffId };
+  });
+}
+
+export async function listFixtures(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const rows = await tx.select().from(fixtures).where(eq(fixtures.tenantId, ctx.tenantId)).orderBy(desc(fixtures.kickoffAt));
+    const results = await tx.select().from(matchResults).where(eq(matchResults.tenantId, ctx.tenantId));
+    return rows.map((row) => ({
+      ...row,
+      kickoffAt: row.kickoffAt.toISOString(),
+      result: results.find((item) => item.fixtureId === row.id) ?? null,
+    }));
+  });
+}
+
+export async function saveFixture(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const payload = {
+      seasonId: (input.seasonId as string) || null,
+      competitionId: (input.competitionId as string) || null,
+      squadId: (input.squadId as string) || null,
+      opponentId: (input.opponentId as string) || null,
+      venueId: (input.venueId as string) || null,
+      homeAway: (input.homeAway as string) || 'home',
+      kickoffAt: new Date(String(input.kickoffAt)),
+      status: (input.status as string) || 'scheduled',
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(fixtures)
+        .set(payload)
+        .where(and(eq(fixtures.id, id), eq(fixtures.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const [row] = await tx.insert(fixtures).values({ id: newId(), tenantId: ctx.tenantId, ...payload }).returning();
+    return row;
+  });
+}
+
+export async function saveMatchResult(ctx: TenantContext, fixtureId: string, input: Record<string, unknown>) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await tx
+      .insert(matchResults)
+      .values({
+        fixtureId,
+        tenantId: ctx.tenantId,
+        homeScore: Number(input.homeScore ?? 0),
+        awayScore: Number(input.awayScore ?? 0),
+        notes: (input.notes as string) || null,
+      })
+      .onConflictDoUpdate({
+        target: matchResults.fixtureId,
+        set: {
+          homeScore: Number(input.homeScore ?? 0),
+          awayScore: Number(input.awayScore ?? 0),
+          notes: (input.notes as string) || null,
+          updatedAt: new Date(),
+        },
+      });
+    await tx.update(fixtures).set({ status: 'played', updatedAt: new Date() }).where(eq(fixtures.id, fixtureId));
+    if (Array.isArray(input.playerIds)) {
+      await tx.delete(matchSquad).where(eq(matchSquad.fixtureId, fixtureId));
+      for (const playerId of input.playerIds as string[]) {
+        await tx.insert(matchSquad).values({ tenantId: ctx.tenantId, fixtureId, playerId });
+      }
+    }
+    if (Array.isArray(input.scorers)) {
+      await tx.delete(matchEvents).where(eq(matchEvents.fixtureId, fixtureId));
+      for (const scorer of input.scorers as Array<Record<string, unknown>>) {
+        await tx.insert(matchEvents).values({
+          id: newId(),
+          tenantId: ctx.tenantId,
+          fixtureId,
+          playerId: String(scorer.playerId),
+          tries: Number(scorer.tries ?? 0),
+          conversions: Number(scorer.conversions ?? 0),
+          penalties: Number(scorer.penalties ?? 0),
+          dropGoals: Number(scorer.dropGoals ?? 0),
+          yellowCards: Number(scorer.yellowCards ?? 0),
+          redCards: Number(scorer.redCards ?? 0),
+        });
+      }
+    }
+    return { ok: true };
+  });
+}
+
+export async function listTraining(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const rows = await tx
+      .select()
+      .from(trainingSessions)
+      .where(eq(trainingSessions.tenantId, ctx.tenantId))
+      .orderBy(desc(trainingSessions.startsAt));
+    return rows.map((row) => ({ ...row, startsAt: row.startsAt.toISOString() }));
+  });
+}
+
+export async function saveTraining(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const payload = {
+      squadId: String(input.squadId),
+      venueId: (input.venueId as string) || null,
+      startsAt: new Date(String(input.startsAt)),
+      notes: (input.notes as string) || null,
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(trainingSessions)
+        .set(payload)
+        .where(and(eq(trainingSessions.id, id), eq(trainingSessions.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const [row] = await tx
+      .insert(trainingSessions)
+      .values({ id: newId(), tenantId: ctx.tenantId, ...payload })
+      .returning();
+    return row;
+  });
+}
+
+export async function saveAttendance(
+  ctx: TenantContext,
+  sessionId: string,
+  records: Array<{ playerId: string; status: string }>,
+) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await tx.delete(trainingAttendance).where(eq(trainingAttendance.sessionId, sessionId));
+    for (const record of records) {
+      await tx.insert(trainingAttendance).values({
+        tenantId: ctx.tenantId,
+        sessionId,
+        playerId: record.playerId,
+        status: record.status,
+      });
+    }
+    return { ok: true };
+  });
+}
+
+export async function getAttendance(ctx: TenantContext, sessionId: string) {
+  return withTenantTransaction(ctx.tenantId, (tx) =>
+    tx.select().from(trainingAttendance).where(eq(trainingAttendance.sessionId, sessionId)),
+  );
+}
+
+export async function listInjuries(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const rows = await tx.select().from(injuries).where(eq(injuries.tenantId, ctx.tenantId)).orderBy(desc(injuries.occurredOn));
+    const playerRows = await tx.select().from(players).where(eq(players.tenantId, ctx.tenantId));
+    return rows.map((row) => {
+      const player = playerRows.find((item) => item.id === row.playerId);
+      return { ...row, playerName: player ? `${player.firstName} ${player.lastName}` : '' };
+    });
+  });
+}
+
+export async function saveInjury(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const payload = {
+      playerId: String(input.playerId),
+      injuryTypeId: (input.injuryTypeId as string) || null,
+      occurredOn: String(input.occurredOn),
+      severity: (input.severity as string) || 'minor',
+      expectedReturnOn: (input.expectedReturnOn as string) || null,
+      notes: (input.notes as string) || null,
+      status: (input.status as string) || 'open',
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(injuries)
+        .set(payload)
+        .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const [row] = await tx.insert(injuries).values({ id: newId(), tenantId: ctx.tenantId, ...payload }).returning();
+    return row;
+  });
+}
+
+export async function listIncome(ctx: TenantContext, raw: Record<string, unknown>) {
+  const query = parseListQuery(raw, {
+    allowedSortFields: ['createdAt', 'receivedOn'],
+    allowedFilterKeys: ['categoryId'],
+    defaultSort: 'createdAt.desc',
+    pagination: 'offset',
+  });
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const filters = [eq(income.tenantId, ctx.tenantId)];
+    if (query.filters.categoryId) filters.push(eq(income.categoryId, query.filters.categoryId));
+    const rows = await tx
+      .select()
+      .from(income)
+      .where(and(...filters))
+      .orderBy(desc(income.receivedOn))
+      .limit(query.limit + 1)
+      .offset(query.offset);
+    const sliced = pageSlice(rows, query.limit);
+    return listResponse({
+      items: sliced.items,
+      limit: query.limit,
+      offset: query.offset,
+      sort: query.sort,
+      filters: query.filters,
+      hasMore: sliced.hasMore,
+    });
+  });
+}
+
+export async function saveIncome(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const payload = {
+      categoryId: String(input.categoryId),
+      source: String(input.source),
+      memberId: (input.memberId as string) || null,
+      playerId: (input.playerId as string) || null,
+      amount: String(input.amount),
+      receivedOn: String(input.receivedOn),
+      paymentMethodId: (input.paymentMethodId as string) || null,
+      notes: (input.notes as string) || null,
+      attachmentName: (input.attachmentName as string) || null,
+      attachmentData: (input.attachmentData as string) || null,
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(income)
+        .set(payload)
+        .where(and(eq(income.id, id), eq(income.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const receiptNumber = await nextDocumentNumber(tx, ctx.tenantId, 'income', 'RCP');
+    const [row] = await tx
+      .insert(income)
+      .values({ id: newId(), tenantId: ctx.tenantId, receiptNumber, ...payload })
+      .returning();
+    return row;
+  });
+}
+
+export async function listExpenses(ctx: TenantContext, raw: Record<string, unknown>) {
+  const query = parseListQuery(raw, {
+    allowedSortFields: ['createdAt'],
+    allowedFilterKeys: ['status'],
+    defaultSort: 'createdAt.desc',
+    pagination: 'offset',
+  });
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const filters = [eq(expenses.tenantId, ctx.tenantId)];
+    if (query.filters.status) filters.push(eq(expenses.status, query.filters.status));
+    const rows = await tx
+      .select()
+      .from(expenses)
+      .where(and(...filters))
+      .orderBy(desc(expenses.createdAt))
+      .limit(query.limit + 1)
+      .offset(query.offset);
+    const sliced = pageSlice(rows, query.limit);
+    return listResponse({
+      items: sliced.items,
+      limit: query.limit,
+      offset: query.offset,
+      sort: query.sort,
+      filters: query.filters,
+      hasMore: sliced.hasMore,
+    });
+  });
+}
+
+export async function saveExpense(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const payload = {
+      categoryId: String(input.categoryId),
+      payee: String(input.payee),
+      squadId: (input.squadId as string) || null,
+      fixtureId: (input.fixtureId as string) || null,
+      playerId: (input.playerId as string) || null,
+      staffId: (input.staffId as string) || null,
+      amount: String(input.amount),
+      incurredOn: String(input.incurredOn),
+      paymentMethodId: (input.paymentMethodId as string) || null,
+      notes: (input.notes as string) || null,
+      attachmentName: (input.attachmentName as string) || null,
+      attachmentData: (input.attachmentData as string) || null,
+      updatedAt: new Date(),
+    };
+    if (id) {
+      const [row] = await tx
+        .update(expenses)
+        .set(payload)
+        .where(and(eq(expenses.id, id), eq(expenses.tenantId, ctx.tenantId)))
+        .returning();
+      if (!row) throw Errors.notFound();
+      return row;
+    }
+    const voucherNumber = await nextDocumentNumber(tx, ctx.tenantId, 'expense', 'EXP');
+    const [row] = await tx
+      .insert(expenses)
+      .values({ id: newId(), tenantId: ctx.tenantId, voucherNumber, status: 'approved', ...payload })
+      .returning();
+    return row;
+  });
+}
+
+export async function setExpenseStatus(ctx: TenantContext, id: string, status: 'approved' | 'rejected') {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx
+      .update(expenses)
+      .set({ status, updatedAt: new Date() })
+      .where(and(eq(expenses.id, id), eq(expenses.tenantId, ctx.tenantId)))
+      .returning();
+    if (!row) throw Errors.notFound();
+    return row;
+  });
+}
+
+export async function dashboard(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const memberRows = await tx.select().from(members).where(eq(members.tenantId, ctx.tenantId));
+    let activeMembers = 0;
+    let overdueDues = 0;
+    for (const member of memberRows) {
+      const computed = await memberStatus(tx, ctx.tenantId, member.id);
+      if (computed.status === 'active') activeMembers += 1;
+      if (computed.status === 'overdue') overdueDues += 1;
+    }
+    const month = todayIso().slice(0, 7);
+    const incomeRows = await tx.select().from(income).where(eq(income.tenantId, ctx.tenantId));
+    const expenseRows = await tx
+      .select()
+      .from(expenses)
+      .where(and(eq(expenses.tenantId, ctx.tenantId), eq(expenses.status, 'approved')));
+    const monthIncome = incomeRows
+      .filter((row) => String(row.receivedOn).startsWith(month))
+      .reduce((sum, row) => sum + Number(row.amount), 0);
+    const monthExpenses = expenseRows
+      .filter((row) => String(row.incurredOn).startsWith(month))
+      .reduce((sum, row) => sum + Number(row.amount), 0);
+    const upcoming = await tx
+      .select()
+      .from(fixtures)
+      .where(eq(fixtures.tenantId, ctx.tenantId))
+      .orderBy(fixtures.kickoffAt)
+      .limit(5);
+    const injuryRecords = await tx
+      .select()
+      .from(injuries)
+      .where(eq(injuries.tenantId, ctx.tenantId))
+      .orderBy(desc(injuries.occurredOn));
+    const playerRows = await tx.select().from(players).where(eq(players.tenantId, ctx.tenantId));
+    const injuryRows = injuryRecords.map((row) => {
+      const player = playerRows.find((item) => item.id === row.playerId);
+      return { ...row, playerName: player ? `${player.firstName} ${player.lastName}` : '' };
+    });
+    const attendance = await tx.select().from(trainingAttendance).where(eq(trainingAttendance.tenantId, ctx.tenantId));
+    const present = attendance.filter((row) => row.status === 'present').length;
+    const attendanceRate = attendance.length ? Math.round((present / attendance.length) * 100) : 0;
+    const months = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date();
+      date.setUTCMonth(date.getUTCMonth() - (5 - index));
+      return date.toISOString().slice(0, 7);
+    });
+    const categoryNameById = await nameLookup(tx, ctx.tenantId, namedRegistryTables['expense-categories']);
+    const memberDonations = incomeRows
+      .filter((row) => Boolean(row.memberId))
+      .reduce((sum, row) => sum + Number(row.amount), 0);
+    return {
+      activeMembers,
+      monthIncome: money(monthIncome),
+      monthExpenses: money(monthExpenses),
+      netBalance: money(monthIncome - monthExpenses),
+      overdueDues,
+      memberDonations: money(memberDonations),
+      attendanceRate,
+      upcomingFixtures: upcoming.map((row) => ({
+        id: row.id,
+        label: `${row.homeAway} fixture`,
+        kickoffAt: row.kickoffAt.toISOString(),
+      })),
+      recentInjuries: injuryRows.slice(0, 5).map((row) => ({
+        id: row.id,
+        playerName: row.playerName,
+        occurredOn: row.occurredOn,
+        status: row.status,
+      })),
+      performance: months.map((label) => ({
+        label,
+        turnover: money(incomeRows.filter((row) => String(row.receivedOn).startsWith(label)).reduce((s, r) => s + Number(r.amount), 0)),
+        collections: money(incomeRows.filter((row) => String(row.receivedOn).startsWith(label)).reduce((s, r) => s + Number(r.amount), 0)),
+        expenses: money(
+          expenseRows.filter((row) => String(row.incurredOn).startsWith(label)).reduce((s, r) => s + Number(r.amount), 0),
+        ),
+      })),
+      expenseSlices: Object.entries(
+        expenseRows.reduce<Record<string, number>>((acc, row) => {
+          const name = categoryNameById.get(row.categoryId) ?? 'Other';
+          acc[name] = (acc[name] ?? 0) + Number(row.amount);
+          return acc;
+        }, {}),
+      ).map(([label, amount]) => ({ label, amount: money(amount) })),
+    };
+  });
+}
+
+type ReportColumn = { key: string; label: string; align?: 'left' | 'right'; kind?: 'text' | 'money' | 'status' | 'date' };
+type ReportRow = Record<string, string | number | null>;
+type ReportResult = {
+  columns: ReportColumn[];
+  rows: ReportRow[];
+  summary: { label: string; value: string }[];
+};
+
+async function nameLookup(
+  tx: DbTx,
+  tenantId: string,
+  table: (typeof namedRegistryTables)[NamedRegistryKey],
+) {
+  const rows = await tx.select({ id: table.id, name: table.name }).from(table).where(eq(table.tenantId, tenantId));
+  return new Map(rows.map((row) => [row.id, row.name]));
+}
+
+function personName(row: { firstName: string; lastName: string } | undefined) {
+  return row ? `${row.firstName} ${row.lastName}` : '';
+}
+
+function lookup(map: Map<string, string>, id: string | null | undefined) {
+  return id ? (map.get(id) ?? '') : '';
+}
+
+export async function reports(ctx: TenantContext, kind: string): Promise<ReportResult> {
+  const tenantId = ctx.tenantId;
+  return withTenantTransaction(tenantId, async (tx) => {
+    if (kind === 'income-expense') {
+      const incomeRows = await tx.select().from(income).where(eq(income.tenantId, tenantId));
+      const expenseRows = await tx.select().from(expenses).where(eq(expenses.tenantId, tenantId));
+      const incomeCats = await nameLookup(tx, tenantId, namedRegistryTables['income-categories']);
+      const expenseCats = await nameLookup(tx, tenantId, namedRegistryTables['expense-categories']);
+      const methods = await nameLookup(tx, tenantId, namedRegistryTables['payment-methods']);
+      const rows: ReportRow[] = [
+        ...incomeRows.map((row) => ({
+          date: row.receivedOn,
+          type: 'Income',
+          reference: row.receiptNumber,
+          category: lookup(incomeCats, row.categoryId),
+          party: row.source,
+          method: lookup(methods, row.paymentMethodId),
+          status: row.status,
+          income: money(row.amount),
+          expense: null,
+        })),
+        ...expenseRows.map((row) => ({
+          date: row.incurredOn,
+          type: 'Expense',
+          reference: row.voucherNumber,
+          category: lookup(expenseCats, row.categoryId),
+          party: row.payee,
+          method: lookup(methods, row.paymentMethodId),
+          status: row.status,
+          income: null,
+          expense: money(row.amount),
+        })),
+      ].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      const incomeTotal = incomeRows.reduce((s, r) => s + Number(r.amount), 0);
+      const expenseTotal = expenseRows.reduce((s, r) => s + Number(r.amount), 0);
+      return {
+        columns: [
+          { key: 'date', label: 'Date', kind: 'date' },
+          { key: 'type', label: 'Type' },
+          { key: 'reference', label: 'Reference' },
+          { key: 'category', label: 'Category' },
+          { key: 'party', label: 'Source / payee' },
+          { key: 'method', label: 'Payment method' },
+          { key: 'status', label: 'Status', kind: 'status' },
+          { key: 'income', label: 'Income', align: 'right', kind: 'money' },
+          { key: 'expense', label: 'Expense', align: 'right', kind: 'money' },
+        ],
+        rows,
+        summary: [
+          { label: 'Total income', value: money(incomeTotal) },
+          { label: 'Total expenses', value: money(expenseTotal) },
+          { label: 'Net', value: money(incomeTotal - expenseTotal) },
+        ],
+      };
+    }
+
+    if (kind === 'arrears') {
+      const dues = await tx
+        .select()
+        .from(subscriptionDues)
+        .where(and(eq(subscriptionDues.tenantId, tenantId), eq(subscriptionDues.status, 'unpaid')))
+        .orderBy(subscriptionDues.dueDate);
+      const memberRows = await tx.select().from(members).where(eq(members.tenantId, tenantId));
+      const subRows = await tx.select().from(subscriptions).where(eq(subscriptions.tenantId, tenantId));
+      const planRows = await tx.select().from(membershipPlans).where(eq(membershipPlans.tenantId, tenantId));
+      const today = todayIso();
+      const rows = dues.map((due) => {
+        const member = memberRows.find((item) => item.id === due.memberId);
+        const sub = subRows.find((item) => item.id === due.subscriptionId);
+        const plan = planRows.find((item) => item.id === sub?.planId);
+        const daysOverdue = Math.max(0, Math.floor((Date.parse(today) - Date.parse(due.dueDate)) / 86_400_000));
+        return {
+          memberCode: member?.code ?? '',
+          member: personName(member),
+          phone: member?.phone ?? '',
+          email: member?.email ?? '',
+          plan: plan?.name ?? '',
+          dueDate: due.dueDate,
+          daysOverdue,
+          status: daysOverdue > 0 ? 'overdue' : 'due',
+          amount: money(due.amount),
+        };
+      });
+      const total = dues.reduce((s, r) => s + Number(r.amount), 0);
+      return {
+        columns: [
+          { key: 'memberCode', label: 'Member #' },
+          { key: 'member', label: 'Member' },
+          { key: 'phone', label: 'Phone' },
+          { key: 'email', label: 'Email' },
+          { key: 'plan', label: 'Plan' },
+          { key: 'dueDate', label: 'Due date', kind: 'date' },
+          { key: 'daysOverdue', label: 'Days overdue', align: 'right' },
+          { key: 'status', label: 'Status', kind: 'status' },
+          { key: 'amount', label: 'Amount', align: 'right', kind: 'money' },
+        ],
+        rows,
+        summary: [
+          { label: 'Outstanding dues', value: String(rows.length) },
+          { label: 'Overdue', value: String(rows.filter((row) => row.status === 'overdue').length) },
+          { label: 'Total outstanding', value: money(total) },
+        ],
+      };
+    }
+
+    if (kind === 'membership') {
+      const memberRows = await tx
+        .select()
+        .from(members)
+        .where(eq(members.tenantId, tenantId))
+        .orderBy(members.lastName);
+      const rows: ReportRow[] = [];
+      const counts: Record<string, number> = {};
+      for (const member of memberRows) {
+        const computed = await memberStatus(tx, tenantId, member.id);
+        counts[computed.status] = (counts[computed.status] ?? 0) + 1;
+        rows.push({
+          code: member.code,
+          member: personName(member),
+          phone: member.phone ?? '',
+          email: member.email ?? '',
+          joinedOn: member.joinedOn ?? '',
+          plan: computed.plan?.name ?? '',
+          endDate: computed.subscription?.endDate ?? '',
+          status: computed.status,
+        });
+      }
+      return {
+        columns: [
+          { key: 'code', label: 'Member #' },
+          { key: 'member', label: 'Member' },
+          { key: 'phone', label: 'Phone' },
+          { key: 'email', label: 'Email' },
+          { key: 'joinedOn', label: 'Joined', kind: 'date' },
+          { key: 'plan', label: 'Plan' },
+          { key: 'endDate', label: 'Subscription ends', kind: 'date' },
+          { key: 'status', label: 'Status', kind: 'status' },
+        ],
+        rows,
+        summary: [
+          { label: 'Members', value: String(rows.length) },
+          ...Object.entries(counts).map(([status, count]) => ({
+            label: status.charAt(0).toUpperCase() + status.slice(1),
+            value: String(count),
+          })),
+        ],
+      };
+    }
+
+    if (kind === 'attendance') {
+      const attendance = await tx.select().from(trainingAttendance).where(eq(trainingAttendance.tenantId, tenantId));
+      const sessions = await tx.select().from(trainingSessions).where(eq(trainingSessions.tenantId, tenantId));
+      const playerRows = await tx.select().from(players).where(eq(players.tenantId, tenantId));
+      const squadRows = await tx.select().from(squads).where(eq(squads.tenantId, tenantId));
+      const venueNames = await nameLookup(tx, tenantId, namedRegistryTables.venues);
+      const rows = attendance
+        .map((item) => {
+          const session = sessions.find((entry) => entry.id === item.sessionId);
+          const player = playerRows.find((entry) => entry.id === item.playerId);
+          return {
+            sessionDate: session ? session.startsAt.toISOString().slice(0, 16).replace('T', ' ') : '',
+            squad: squadRows.find((entry) => entry.id === session?.squadId)?.name ?? '',
+            venue: lookup(venueNames, session?.venueId),
+            playerCode: player?.code ?? '',
+            player: personName(player),
+            status: item.status,
+          };
+        })
+        .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+      const present = rows.filter((row) => row.status === 'present').length;
+      return {
+        columns: [
+          { key: 'sessionDate', label: 'Session', kind: 'date' },
+          { key: 'squad', label: 'Squad' },
+          { key: 'venue', label: 'Venue' },
+          { key: 'playerCode', label: 'Player #' },
+          { key: 'player', label: 'Player' },
+          { key: 'status', label: 'Attendance', kind: 'status' },
+        ],
+        rows,
+        summary: [
+          { label: 'Sessions', value: String(new Set(attendance.map((item) => item.sessionId)).size) },
+          { label: 'Records', value: String(rows.length) },
+          {
+            label: 'Attendance rate',
+            value: rows.length ? `${Math.round((present / rows.length) * 100)}%` : '0%',
+          },
+        ],
+      };
+    }
+
+    if (kind === 'injuries') {
+      const injuryRows = await tx
+        .select()
+        .from(injuries)
+        .where(eq(injuries.tenantId, tenantId))
+        .orderBy(desc(injuries.occurredOn));
+      const playerRows = await tx.select().from(players).where(eq(players.tenantId, tenantId));
+      const squadRows = await tx.select().from(squads).where(eq(squads.tenantId, tenantId));
+      const typeNames = await nameLookup(tx, tenantId, namedRegistryTables['injury-types']);
+      const rows = injuryRows.map((row) => {
+        const player = playerRows.find((entry) => entry.id === row.playerId);
+        return {
+          occurredOn: row.occurredOn,
+          player: personName(player),
+          squad: squadRows.find((entry) => entry.id === player?.squadId)?.name ?? '',
+          injuryType: lookup(typeNames, row.injuryTypeId),
+          severity: row.severity,
+          expectedReturnOn: row.expectedReturnOn ?? '',
+          status: row.status,
+          notes: row.notes ?? '',
+        };
+      });
+      return {
+        columns: [
+          { key: 'occurredOn', label: 'Occurred', kind: 'date' },
+          { key: 'player', label: 'Player' },
+          { key: 'squad', label: 'Squad' },
+          { key: 'injuryType', label: 'Injury type' },
+          { key: 'severity', label: 'Severity' },
+          { key: 'expectedReturnOn', label: 'Expected return', kind: 'date' },
+          { key: 'status', label: 'Status', kind: 'status' },
+          { key: 'notes', label: 'Notes' },
+        ],
+        rows,
+        summary: [
+          { label: 'Injuries', value: String(rows.length) },
+          { label: 'Open', value: String(rows.filter((row) => row.status !== 'cleared').length) },
+          { label: 'Cleared', value: String(rows.filter((row) => row.status === 'cleared').length) },
+        ],
+      };
+    }
+
+    if (kind === 'fixtures') {
+      const fixtureRows = await tx
+        .select()
+        .from(fixtures)
+        .where(eq(fixtures.tenantId, tenantId))
+        .orderBy(desc(fixtures.kickoffAt));
+      const results = await tx.select().from(matchResults).where(eq(matchResults.tenantId, tenantId));
+      const squadRows = await tx.select().from(squads).where(eq(squads.tenantId, tenantId));
+      const competitionNames = await nameLookup(tx, tenantId, namedRegistryTables.competitions);
+      const opponentNames = await nameLookup(tx, tenantId, namedRegistryTables['opposition-teams']);
+      const venueNames = await nameLookup(tx, tenantId, namedRegistryTables.venues);
+      let won = 0;
+      let lost = 0;
+      let drawn = 0;
+      const rows = fixtureRows.map((row) => {
+        const result = results.find((item) => item.fixtureId === row.id);
+        let outcome = '';
+        if (result) {
+          const ours = row.homeAway === 'away' ? result.awayScore : result.homeScore;
+          const theirs = row.homeAway === 'away' ? result.homeScore : result.awayScore;
+          outcome = ours > theirs ? 'Won' : ours < theirs ? 'Lost' : 'Drawn';
+          if (outcome === 'Won') won += 1;
+          else if (outcome === 'Lost') lost += 1;
+          else drawn += 1;
+        }
+        return {
+          kickoffAt: row.kickoffAt.toISOString().slice(0, 16).replace('T', ' '),
+          competition: lookup(competitionNames, row.competitionId),
+          squad: squadRows.find((entry) => entry.id === row.squadId)?.name ?? '',
+          opponent: lookup(opponentNames, row.opponentId),
+          venue: lookup(venueNames, row.venueId),
+          homeAway: row.homeAway,
+          score: result ? `${result.homeScore} - ${result.awayScore}` : '',
+          outcome,
+          status: row.status,
+        };
+      });
+      return {
+        columns: [
+          { key: 'kickoffAt', label: 'Kickoff', kind: 'date' },
+          { key: 'competition', label: 'Competition' },
+          { key: 'squad', label: 'Squad' },
+          { key: 'opponent', label: 'Opponent' },
+          { key: 'venue', label: 'Venue' },
+          { key: 'homeAway', label: 'Home / away', kind: 'status' },
+          { key: 'score', label: 'Score (H - A)', align: 'right' },
+          { key: 'outcome', label: 'Result' },
+          { key: 'status', label: 'Status', kind: 'status' },
+        ],
+        rows,
+        summary: [
+          { label: 'Fixtures', value: String(rows.length) },
+          { label: 'Won', value: String(won) },
+          { label: 'Lost', value: String(lost) },
+          { label: 'Drawn', value: String(drawn) },
+        ],
+      };
+    }
+
+    throw Errors.notFound('Unknown report.');
+  });
+}
+
+export { documentSequences, sql, listEntity };

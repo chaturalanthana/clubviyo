@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import { catalogKeysForRole, hasPermission } from './permissions.js';
+
+describe('hasPermission', () => {
+  it('matches exact keys and wildcards', () => {
+    expect(hasPermission(['players.view'], 'players.view')).toBe(true);
+    expect(hasPermission(['players.view'], 'players.edit')).toBe(false);
+    expect(hasPermission(['players.*'], 'players.edit')).toBe(true);
+  });
+});
+
+describe('catalogKeysForRole', () => {
+  it('gives admin every catalog key', () => {
+    expect(catalogKeysForRole('admin').length).toBeGreaterThan(20);
+  });
+
+  it('gives auditor view-only keys', () => {
+    expect(catalogKeysForRole('auditor').every((key) => key.endsWith('.view'))).toBe(true);
+  });
+});

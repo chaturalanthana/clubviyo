@@ -1,0 +1,14 @@
+{
+  "extends": "../../packages/config/tsconfig.node.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": "src",
+    "types": ["node"],
+    "noEmit": false,
+    "declaration": false,
+    "declarationMap": false
+  },
+  "include": ["src"],
+  "exclude": ["src/__tests__", "src/**/*.test.ts", "src/scripts/db-up.ts"],
+  "references": [{ "path": "../../packages/shared" }, { "path": "../../infra/database" }]
+}
