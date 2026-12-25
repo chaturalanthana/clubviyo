@@ -21,7 +21,7 @@ function escapeHtml(value: string): string {
 
 function formatSenderFrom(displayName: string, configuredFrom: string): string {
   const match = configuredFrom.match(/<([^>]+)>/);
-  const address = (match ? match[1] : configuredFrom).trim();
+  const address = (match?.[1] ?? configuredFrom).trim();
   const cleanName = displayName.replace(/[\r\n"<>]/g, '').trim();
   return cleanName ? `${cleanName} <${address}>` : configuredFrom;
 }
