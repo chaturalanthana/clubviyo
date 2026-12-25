@@ -109,14 +109,18 @@ export async function sendUserOnboardingEmail(input: UserOnboardingEmailInput): 
 
   try {
     const resend = new Resend(apiKey);
-    await resend.emails.send({
+    const { data, error } = await resend.emails.send({
       from: config.RESEND_FROM,
       to: [input.to],
       subject,
       html,
       text,
     });
-    logger.info({ event: 'user_onboarding_email.sent', to: input.to, clubName: input.clubName });
+    if (error) {
+      logger.error({ err: error, event: 'user_onboarding_email.failed', to: input.to });
+      return { sent: false };
+    }
+    logger.info({ event: 'user_onboarding_email.sent', id: data?.id, to: input.to, clubName: input.clubName });
     return { sent: true };
   } catch (error) {
     logger.error({ err: error, event: 'user_onboarding_email.failed', to: input.to });
