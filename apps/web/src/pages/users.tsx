@@ -1,21 +1,36 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ListResponse, UserListItem } from '@cluberp/shared';
-import { Button, DataTable, FilterBar, PageHeader, StatusBadge } from '@cluberp/ui';
-import { api } from '../api.js';
-import { ACTION_COLUMN_BASE, EditActionButton, RowActions } from '../row-actions.js';
+import { Button, ConfirmDialog, DataTable, FilterBar, PageHeader, StatusBadge, feedback } from '@cluberp/ui';
+import { api, ApiClientError } from '../api.js';
+import { ACTION_COLUMN_BASE, DeleteActionButton, EditActionButton, RowActions } from '../row-actions.js';
 import { useListPaging } from '../use-list-paging.js';
 
 export function UsersPage() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<UserListItem | null>(null);
   const { offset, setOffset, limit, setLimit } = useListPaging();
 
   const query = useQuery({
     queryKey: ['users', search, offset, limit],
     queryFn: () =>
       api<ListResponse<UserListItem>>(`/v1/users?limit=${limit}&offset=${offset}&search=${encodeURIComponent(search)}`),
+  });
+
+  const remove = useMutation({
+    mutationFn: (id: string) => api(`/v1/users/${id}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      feedback.success('User deleted.');
+      setDeleteTarget(null);
+      void queryClient.invalidateQueries({ queryKey: ['users'] });
+    },
+    onError: (error) => {
+      if (error instanceof ApiClientError) feedback.fromApi(error.body);
+      else feedback.error('Could not delete user.');
+    },
   });
 
   return (
@@ -64,10 +79,27 @@ export function UsersPage() {
             cell: (row) => (
               <RowActions>
                 <EditActionButton onClick={() => navigate(`/users/${row.id}/edit`)} />
+                <DeleteActionButton onClick={() => setDeleteTarget(row)} />
               </RowActions>
             ),
           },
         ]}
+      />
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete user?"
+        description={
+          deleteTarget
+            ? `Remove ${deleteTarget.displayName} (${deleteTarget.email}) from this club? At least one active admin user must remain.`
+            : ''
+        }
+        confirmLabel="Delete"
+        danger
+        confirmLoading={remove.isPending}
+        onOpenChange={(next) => !next && setDeleteTarget(null)}
+        onConfirm={() => {
+          if (deleteTarget) remove.mutate(deleteTarget.id);
+        }}
       />
     </div>
   );

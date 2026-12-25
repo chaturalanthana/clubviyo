@@ -294,6 +294,13 @@ export function createApp() {
       next(error);
     }
   });
+  tenant.delete('/users/:id', requirePermission('users.administer'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+    try {
+      res.json(await users.deleteUser(req.tenant!, routeParam(req.params.id)));
+    } catch (error) {
+      next(error);
+    }
+  });
   tenant.patch(
     '/users/:id/status',
     requirePermission('users.administer'),

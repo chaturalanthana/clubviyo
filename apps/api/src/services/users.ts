@@ -1,9 +1,11 @@
 import argon2 from 'argon2';
 import { catalogKeysForRole, type AssignableRoleKey } from '@cluberp/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
+import { passwordResetTokens } from '../db/schema/password-reset.js';
 import { membershipPermissions, memberships, permissions, roles } from '../db/schema/rbac.js';
+import { sessions } from '../db/schema/sessions.js';
 import { tenants } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
@@ -183,5 +185,59 @@ export async function setUserStatus(ctx: TenantContext, userId: string, status: 
       .set({ status, updatedAt: new Date() })
       .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId)));
     return { id: userId, status };
+  });
+}
+
+export async function deleteUser(ctx: TenantContext, userId: string) {
+  if (ctx.userId && userId === ctx.userId) {
+    throw Errors.validation('You cannot delete your own account.');
+  }
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [target] = await tx
+      .select({
+        membershipId: memberships.id,
+        status: memberships.status,
+        roleKey: roles.key,
+        email: users.email,
+      })
+      .from(memberships)
+      .innerJoin(roles, eq(roles.id, memberships.roleId))
+      .innerJoin(users, eq(users.id, memberships.userId))
+      .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId)))
+      .limit(1);
+    if (!target) throw Errors.notFound('User not found.');
+
+    if (target.roleKey === 'admin' && target.status === 'active') {
+      const [adminCount] = await tx
+        .select({ total: count() })
+        .from(memberships)
+        .innerJoin(roles, eq(roles.id, memberships.roleId))
+        .where(
+          and(
+            eq(memberships.tenantId, ctx.tenantId),
+            eq(roles.key, 'admin'),
+            eq(memberships.status, 'active'),
+          ),
+        );
+      if (Number(adminCount?.total ?? 0) <= 1) {
+        throw Errors.validation('At least one active admin user must remain in the system.');
+      }
+    }
+
+    await tx.delete(membershipPermissions).where(eq(membershipPermissions.membershipId, target.membershipId));
+    await tx.delete(memberships).where(eq(memberships.id, target.membershipId));
+    await writeAudit(tx, ctx, { action: 'delete', entityType: 'user', entityId: userId, entityLabel: target.email });
+
+    const [otherMemberships] = await tx
+      .select({ total: count() })
+      .from(memberships)
+      .where(eq(memberships.userId, userId));
+    if (Number(otherMemberships?.total ?? 0) === 0) {
+      await tx.delete(sessions).where(eq(sessions.userId, userId));
+      await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+      await tx.delete(users).where(eq(users.id, userId));
+    }
+
+    return { id: userId };
   });
 }
