@@ -20,6 +20,9 @@ interface ContextDao {
     @Query("SELECT * FROM cached_context WHERE id = 1")
     suspend fun get(): CachedContextEntity?
 
+    @Query("SELECT * FROM cached_context WHERE id = 1")
+    fun observe(): Flow<CachedContextEntity?>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entity: CachedContextEntity)
 }
@@ -29,11 +32,26 @@ interface PlayerCacheDao {
     @Query("SELECT * FROM cached_players")
     suspend fun all(): List<CachedPlayerEntity>
 
+    @Query("SELECT * FROM cached_players")
+    fun observeAll(): Flow<List<CachedPlayerEntity>>
+
+    @Query("SELECT * FROM cached_players WHERE squadId = :squadId")
+    fun observeSquad(squadId: String): Flow<List<CachedPlayerEntity>>
+
+    @Query("SELECT * FROM cached_players WHERE squadId = :squadId")
+    suspend fun forSquad(squadId: String): List<CachedPlayerEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rows: List<CachedPlayerEntity>)
 
     @Query("DELETE FROM cached_players WHERE id NOT IN (:ids)")
     suspend fun purgeMissing(ids: List<String>)
+
+    @Query("DELETE FROM cached_players WHERE squadId = :squadId AND id NOT IN (:ids)")
+    suspend fun purgeMissingInSquad(squadId: String, ids: List<String>)
+
+    @Query("DELETE FROM cached_players WHERE squadId = :squadId")
+    suspend fun clearSquad(squadId: String)
 
     @Query("DELETE FROM cached_players")
     suspend fun clear()
@@ -46,6 +64,111 @@ interface ConfigCacheDao {
 
     @Query("SELECT * FROM cached_config WHERE collection = :collection")
     suspend fun get(collection: String): CachedConfigEntity?
+
+    @Query("SELECT * FROM cached_config WHERE collection = :collection")
+    fun observe(collection: String): Flow<CachedConfigEntity?>
+
+    @Query("SELECT * FROM cached_config WHERE collection LIKE :prefix || '%'")
+    suspend fun listPrefix(prefix: String): List<CachedConfigEntity>
+
+    @Query("SELECT * FROM cached_config WHERE collection LIKE :prefix || '%'")
+    fun observePrefix(prefix: String): Flow<List<CachedConfigEntity>>
+
+    @Query("DELETE FROM cached_config WHERE collection = :collection")
+    suspend fun delete(collection: String)
+}
+
+@Dao
+interface SessionCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<CachedSessionEntity>)
+
+    @Query("SELECT * FROM cached_sessions WHERE squadId = :squadId ORDER BY startsAt DESC")
+    fun observeSquad(squadId: String): Flow<List<CachedSessionEntity>>
+
+    @Query("SELECT * FROM cached_sessions WHERE id = :id")
+    suspend fun get(id: String): CachedSessionEntity?
+
+    @Query("DELETE FROM cached_sessions WHERE squadId = :squadId AND id NOT IN (:ids)")
+    suspend fun purgeMissingInSquad(squadId: String, ids: List<String>)
+
+    @Query("DELETE FROM cached_sessions WHERE squadId = :squadId")
+    suspend fun clearSquad(squadId: String)
+}
+
+@Dao
+interface AttendanceCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<CachedAttendanceEntity>)
+
+    @Query("SELECT * FROM cached_attendance WHERE sessionId = :sessionId")
+    fun observeSession(sessionId: String): Flow<List<CachedAttendanceEntity>>
+
+    @Query("SELECT * FROM cached_attendance WHERE sessionId = :sessionId")
+    suspend fun forSession(sessionId: String): List<CachedAttendanceEntity>
+
+    @Query("SELECT * FROM cached_attendance")
+    suspend fun all(): List<CachedAttendanceEntity>
+
+    @Query("DELETE FROM cached_attendance WHERE sessionId = :sessionId AND id NOT IN (:ids)")
+    suspend fun purgeMissingInSession(sessionId: String, ids: List<String>)
+
+    @Query("DELETE FROM cached_attendance WHERE sessionId IN (SELECT id FROM cached_sessions WHERE squadId = :squadId) AND id NOT IN (:ids)")
+    suspend fun purgeMissingInSquad(squadId: String, ids: List<String>)
+
+    @Query("DELETE FROM cached_attendance WHERE sessionId IN (SELECT id FROM cached_sessions WHERE squadId = :squadId)")
+    suspend fun clearSquad(squadId: String)
+
+    @Query("DELETE FROM cached_attendance WHERE sessionId NOT IN (SELECT id FROM cached_sessions)")
+    suspend fun purgeOrphaned()
+
+    @Query("SELECT * FROM cached_attendance WHERE sessionId = :sessionId AND playerId = :playerId LIMIT 1")
+    suspend fun forPlayer(sessionId: String, playerId: String): CachedAttendanceEntity?
+}
+
+@Dao
+interface LocalAttendanceDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: LocalAttendanceEntity)
+
+    @Query("SELECT * FROM local_attendance WHERE sessionId = :sessionId")
+    fun observeSession(sessionId: String): Flow<List<LocalAttendanceEntity>>
+
+    @Query("SELECT * FROM local_attendance WHERE sessionId = :sessionId")
+    suspend fun forSession(sessionId: String): List<LocalAttendanceEntity>
+
+    @Query("SELECT * FROM local_attendance WHERE pending = 1")
+    fun observePending(): Flow<List<LocalAttendanceEntity>>
+
+    @Query("SELECT * FROM local_attendance WHERE pending = 1")
+    suspend fun pending(): List<LocalAttendanceEntity>
+
+    @Query("SELECT * FROM local_attendance WHERE clientTransactionId = :id")
+    suspend fun byTransaction(id: String): LocalAttendanceEntity?
+
+    @Query("SELECT * FROM local_attendance WHERE conflictJson IS NOT NULL")
+    fun observeConflicts(): Flow<List<LocalAttendanceEntity>>
+
+    @Query("UPDATE local_attendance SET pending = 0, conflictJson = NULL WHERE clientTransactionId = :id")
+    suspend fun markSettled(id: String)
+
+    @Query("UPDATE local_attendance SET pending = 0, conflictJson = :conflictJson WHERE clientTransactionId = :id")
+    suspend fun markConflict(id: String, conflictJson: String)
+
+    @Query("DELETE FROM local_attendance WHERE sessionId = :sessionId AND playerId = :playerId")
+    suspend fun delete(sessionId: String, playerId: String)
+}
+
+@Dao
+interface DashboardCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entity: CachedDashboardEntity)
+
+    @Query("SELECT * FROM cached_dashboard WHERE squadId = :squadId")
+    suspend fun get(squadId: String): CachedDashboardEntity?
+
+    @Query("SELECT * FROM cached_dashboard WHERE squadId = :squadId")
+    fun observe(squadId: String): Flow<CachedDashboardEntity?>
 }
 
 @Dao

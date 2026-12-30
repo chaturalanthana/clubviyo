@@ -178,7 +178,24 @@ data class ParameterDto(
     val valueType: String,
     val unitId: String? = null,
     val optionSetId: String? = null,
+    val sportId: String? = null,
+    val status: String = "active",
+    val minValue: Double? = null,
+    val maxValue: Double? = null,
     val updatedAt: String? = null,
+)
+
+@Serializable
+data class TemplateParameterRefDto(
+    val parameterId: String,
+    val parameterVersionId: String = "",
+    val required: Boolean = false,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class TemplateDefinitionDto(
+    val parameters: List<TemplateParameterRefDto> = emptyList(),
 )
 
 @Serializable
@@ -190,6 +207,8 @@ data class TemplateDto(
     val versionId: String,
     val version: Int,
     val sportId: String? = null,
+    val status: String = "active",
+    val definition: TemplateDefinitionDto = TemplateDefinitionDto(),
     val updatedAt: String? = null,
 )
 
@@ -340,11 +359,73 @@ data class TransactionResultDto(
     val serverId: String? = null,
     val error: TransactionErrorDto? = null,
     val conflict: TransactionConflictDto? = null,
+    val originalStatus: String? = null,
 )
 
 @Serializable
 data class SyncTransactionsResponse(
     val results: List<TransactionResultDto> = emptyList(),
+)
+
+@Serializable
+data class UpcomingFixtureDto(
+    val id: String,
+    val kickoffAt: String,
+    val homeAway: String = "home",
+    val status: String = "scheduled",
+)
+
+@Serializable
+data class DashboardInjuryDto(
+    val id: String,
+    val playerId: String,
+    val playerName: String = "",
+    val occurredOn: String,
+    val status: String = "open",
+)
+
+@Serializable
+data class CoachingDashboardResponse(
+    val squadId: String,
+    val squadName: String,
+    val playerCount: Int = 0,
+    val availableCount: Int = 0,
+    val unavailableCount: Int = 0,
+    val attendanceRate: Int = 0,
+    val averageAssessmentScore: Double = 0.0,
+    val assessmentCount: Int = 0,
+    val injuredCount: Int? = null,
+    val upcomingFixtures: List<UpcomingFixtureDto> = emptyList(),
+    val recentInjuries: List<DashboardInjuryDto> = emptyList(),
+)
+
+@Serializable
+data class AttendanceUpsertPayload(
+    val sessionId: String,
+    val playerId: String,
+    val status: String,
+    val remarks: String? = null,
+    val expectedUpdatedAt: String? = null,
+)
+
+@Serializable
+data class AssessmentValuePayload(
+    val parameterId: String,
+    val parameterVersionId: String? = null,
+    val numericValue: Double? = null,
+    val textValue: String? = null,
+    val booleanValue: Boolean? = null,
+    val optionItemId: String? = null,
+)
+
+@Serializable
+data class AssessmentSubmitPayload(
+    val id: String? = null,
+    val templateVersionId: String,
+    val playerId: String,
+    val notes: String? = null,
+    val recordedAt: String? = null,
+    val values: List<AssessmentValuePayload>,
 )
 
 object ApiHeaders {

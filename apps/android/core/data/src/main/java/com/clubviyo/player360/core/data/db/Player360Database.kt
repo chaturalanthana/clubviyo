@@ -10,8 +10,12 @@ import androidx.room.RoomDatabase
         CachedPlayerEntity::class,
         CachedConfigEntity::class,
         OutboxEntity::class,
+        CachedSessionEntity::class,
+        CachedAttendanceEntity::class,
+        LocalAttendanceEntity::class,
+        CachedDashboardEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class Player360Database : RoomDatabase() {
@@ -20,4 +24,8 @@ abstract class Player360Database : RoomDatabase() {
     abstract fun playerCacheDao(): PlayerCacheDao
     abstract fun configCacheDao(): ConfigCacheDao
     abstract fun outboxDao(): OutboxDao
+    abstract fun sessionCacheDao(): SessionCacheDao
+    abstract fun attendanceCacheDao(): AttendanceCacheDao
+    abstract fun localAttendanceDao(): LocalAttendanceDao
+    abstract fun dashboardCacheDao(): DashboardCacheDao
 }

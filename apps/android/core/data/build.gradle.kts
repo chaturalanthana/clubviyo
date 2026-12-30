@@ -39,6 +39,16 @@ android {
 
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            val dependencyDir = System.getenv("ROBOLECTRIC_DEPENDENCY_DIR")
+            if (!dependencyDir.isNullOrBlank()) {
+                test.systemProperty("robolectric.dependency.dir", dependencyDir)
+            }
+            val repoUrl = System.getenv("ROBOLECTRIC_REPO_URL")
+            if (!repoUrl.isNullOrBlank()) {
+                test.systemProperty("robolectric.dependency.repo.url", repoUrl)
+            }
+        }
     }
 }
 
@@ -78,4 +88,5 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.runtime)
+    testImplementation(libs.androidx.sqlite)
 }

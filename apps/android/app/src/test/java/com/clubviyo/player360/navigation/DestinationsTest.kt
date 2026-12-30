@@ -14,7 +14,7 @@ class DestinationsTest {
     @Test
     fun adminSeesEveryPlaceholder() {
         val visible = Destinations.visibleFeatures(
-            listOf("dashboard.view", "training.view", "players.view", "fixtures.view"),
+            listOf("dashboard.view", "performance.view", "training.view", "players.view", "fixtures.view"),
         )
         assertEquals(6, visible.size)
         assertTrue(visible.any { it.route == Destinations.MATCH_DAY })
