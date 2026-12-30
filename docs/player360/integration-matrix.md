@@ -1,0 +1,72 @@
+# Player 360 integration matrix
+
+Each row is one app feature. Endpoints, permissions and sync operations come from the route handlers, Zod schemas, `apps/api/src/services/sync.ts`, and the Android repositories.
+
+Android calls auth, `GET /v1/me/context`, `/v1/sync/*`, the coaching dashboard, fixtures, opposition teams, match squad, recorders, match events and player performance (`ClubViYoApi.kt`). Photos load from `GET /v1/players/:id/photo`.
+
+`SyncEngine` merges incremental config pulls, caches squad collections, and evaluates offline access with the club hours from context.
+
+| Feature | Endpoints | Permission | Offline behaviour | Sync operation | Status |
+| --- | --- | --- | --- | --- | --- |
+| Sign in | `POST /v1/auth/login`, `POST /v1/auth/refresh`, `POST /v1/auth/logout`, `GET /v1/auth/me` | none for login/refresh/logout; Bearer for `/me` | Refresh cookie is persisted. A later login needs the network. | none | Android and ERP login work against the live API. |
+| Forced password change | `POST /v1/auth/change-password` | Bearer | Requires the network. | none | Android screen exists. |
+| Club context | `GET /v1/me/context` | any authenticated club member | Cached in Room. Offline windows use `offlinePolicy.normalAccessHours` and `medicalAccessHours` from context, with defaults 72 and 24. After the normal window, cached screens hide data and keep unsent recordings. A clock moved backwards is treated as recordings-only. | none | Used by Android session restore and login. |
+| Config cache | `GET /v1/sync/config?since=` | any authenticated club member | Incremental pull. Phone stores `serverTime` as the next `since` and merges upserts into the cached config. | none | Includes sports, units, option sets, parameters, templates, positions, age groups and venues. |
+| Squad cache | `GET /v1/sync/squads/:id?since=` | squad in the caller's allowed set | Incremental pull. Players, training, attendance, fixtures, match squad, availability and injuries are cached. Injuries are dropped without medical access. | none | Match events and recorders are not in this pull. |
+| Outbox upload | `POST /v1/sync/transactions` | per item | Recordings stay in the outbox until applied, duplicate, rejected or conflict. Unsent rows are kept when offline windows expire. Timeouts and no-network leave rows pending. | batch of 1–100 items | Android feature screens enqueue through the outbox. |
+| Coach dashboard | `GET /v1/coaching/dashboard?squadId=`, then `GET /v1/fixtures` and `GET /v1/opposition-teams` | dashboard: `performance.view`; fixtures: `fixtures.view`; opposition teams: `config.view` or `players.view` or `squads.view` or `training.view` or `fixtures.view` or `performance.view` | KPIs are calculated on the server. Upcoming fixtures in the dashboard payload are `{ id, kickoffAt, homeAway, status }` and omit the opponent. After a successful dashboard refresh, the phone loads fixtures and opposition teams and fills `opponentId` and `opponentName` for that squad. If either lookup fails, or the fixture has no opponent, the name stays empty. Cached dashboard data follows the offline window. | none | Android dashboard exists. Available count uses the latest availability code `available`. Injured count uses injury status `open`. Attendance rate counts only status `present`. |
+| Player registry | `GET /v1/players`, `GET /v1/players/:id`, `GET /v1/players/:id/photo`, squad pull players | `players.view` | Squad pull returns player rows without photo bytes. Photos load from the photo endpoint when online and cached access is allowed. | none | Android registry exists. |
+| Player 360 profile | `GET /v1/players/:id/performance`, `GET /v1/assessments/:id` | `performance.view` | Profile reads cached player data and performance when the window allows. Injuries in this payload are empty without `medical.view`. | `evaluation.submit` for a coach evaluation | Android profile exists, including evaluation submit. |
+| Attendance | `GET /v1/training`, `GET /v1/training/:id/attendance`, `PUT /v1/training/:id/attendance` | `training.view` to read, `training.edit` to save | Android writes Room first, then the outbox. Status choices come from active `attendance_status` items. If that set is empty, the app falls back to `present`, `absent` and `excused`. Only `present` counts as attended. | `attendance.upsert` (`training.edit`; active status online, and a deactivated code still in the set on sync) | Android attendance exists. |
+| Rapid assessment | `POST /v1/assessments`, config pull templates/parameters | `performance.create` | Uses the cached assessment template and parameter versions. | `assessment.submit` | Android assessment exists. |
+| Coach evaluation | `POST /v1/assessments` | `performance.create` | Uses a cached evaluation template. | `evaluation.submit` | Submitted from the Android profile. |
+| Match day events | `GET /v1/fixtures`, `GET /v1/fixtures/:id/squad`, `GET /v1/fixtures/:id/performance-events`, `POST /v1/fixtures/:id/performance-events` | `fixtures.view` to read fixtures/squad; `performance.view` to list events; `performance.create` to record | Local events are stored immediately. Opening or refreshing a fixture runs `syncOnce()`, then fetches that fixture's events, recorders and squad and caches them. That fetch is how one recorder sees events recorded by another recorder. The squad pull does not include match events or recorders. If recorders are assigned, only those users may record. Tiles come from the active match template for the squad sport, or the first active match template when the squad has no sport. | `match.event` | Android match day exists. |
+| Match day undo | `POST /v1/performance-events/:id/reverse` | `performance.create` or `performance.edit` | Undo writes a local reversal and enqueues it. A caller with `performance.edit` may reverse any event. A caller with only `performance.create` may reverse an event they recorded. A reversal cannot be reversed. | `match.event.reversal` (same permission split, then the service own-event rule) | Android undo exists. |
+| Availability | `PUT /v1/players/:id/availability` | `performance.edit` | Status must be an active `availability_status` code online. Sync also accepts a deactivated code still in the set. | `availability.upsert` | Recorded from the Android profile. |
+| Injuries and updates | `GET /v1/injuries`, `POST /v1/injuries`, `POST /v1/injuries/:id/updates` | list: `injuries.view` plus `medical.view`; create and edit: `injuries.create` / `injuries.edit` plus `medical.edit`; updates: `medical.edit` | Squad pull returns empty injury lists without `medical.view`. Status must be an active `injury_status` code online. Sync also accepts a deactivated code still in the set. | `injury.upsert` (`medical.edit`) | Recorded from the Android profile. ERP injury edit loads statuses from `injury_status`. |
+| Sports and units | `GET/POST /v1/sports`, `PATCH/DELETE /v1/sports/:id`, same pattern for `/v1/measurement-units` | read: `config.view` or `performance.view` or `performance.administer`; write/edit/delete: matching `config.*` or `performance.administer` | Config pull includes both collections. | none | ERP screens at `/config/sports` and `/config/measurement-units`. |
+| Option sets | `GET/POST /v1/option-sets`, `GET/PATCH/DELETE /v1/option-sets/:id`, `POST /v1/option-sets/:id/items`, `PATCH /v1/option-sets/:id/items/:itemId` | list also allows `injuries.view`, `injuries.edit` and `medical.view`. Other reads use the config read split. Item writes use `config.edit` or `performance.administer`. | Config pull includes sets and items. | none | ERP screens at `/config/option-sets`. Default sets are `attendance_status`, `availability_status` and `injury_status`. |
+| Parameters and templates | `GET/POST /v1/parameters`, `GET/PATCH/DELETE /v1/parameters/:id`, same for `/v1/templates` | same config read/write split. A PATCH with `definition` creates a new immutable version. | Config pull includes current version, min/max and template `definition`. Scoring method and config are omitted from the pull. | none | ERP screens at `/config/parameters` and `/config/templates`. |
+| Performance targets | `GET/POST /v1/performance-targets`, `PATCH/DELETE /v1/performance-targets/:id` | same config read/write split | Not included in the config pull. | none | ERP screen at `/config/performance-targets`. |
+| Match squad and recorders | `GET/PUT /v1/fixtures/:id/squad`, `GET/PUT /v1/fixtures/:id/recorders` | GET: `fixtures.view`; PUT: `fixtures.edit` or `performance.administer` | Squad pull includes match squad rows. Recorders are loaded by Match Day from the recorders endpoint. | none | ERP fixture match-squad and recorder setup exists. |
+| Named registries for coaches | `GET /v1/player-positions`, `/age-groups`, `/venues`, `/competitions`, `/opposition-teams`, `/staff-roles`, `/injury-types` | `config.view` or `players.view` or `squads.view` or `training.view` or `fixtures.view` or `performance.view` | Config pull includes positions, age groups and venues. | none | Existing ERP registry screens cover named lists. |
+| Staff login and squad scope | `POST/PATCH /v1/staff` accepts `userId`. `POST/PATCH /v1/users` accepts `squadScope` `all` or `assigned`. | staff write: `staff.create` / `staff.edit`; user write: `users.administer` | Context returns `squadScope` and filtered squads. | none | ERP staff form has a login link. ERP user form has squad scope. |
+| Club offline policy | `GET /v1/settings/club`, `PATCH /v1/settings/club`, `GET /v1/me/context` | GET settings: `config.view`; PATCH: `config.administer`; context: any member | Defaults 72 and 24. Hours are integers from 1 to 720. Medical hours cannot exceed normal hours. | none | ERP club settings has both hour fields. `timeZone` is returned and cannot be patched. |
+
+## Set up a new sport
+
+Do this in the ERP configuration screens, then sync the phone.
+
+1. Create the sport on Sports.
+2. Create any measurement units the sport needs.
+3. Create option sets the parameters will use. Leave the default attendance, availability and injury sets in place unless the club is changing those codes. Keep `present` if attendance should still count as attended, `available` if the dashboard available count should still work, and `open` if the injured count should still work.
+4. Create parameters and link each one to the sport.
+5. Create assessment, evaluation and match templates, link them to the sport, and add the parameters.
+6. Create targets if the club uses them. Targets are not synced to the phone.
+7. Create or edit the squad and set its sport. The API accepts `sportId` on squad create and update. The ERP squad form does not send `sportId`, so a squad created only in the ERP stays without a sport. Match Day then uses the first active match template.
+8. Create a fixture and, if needed, a match squad and recorders.
+9. Sync the phone. Match Day tiles come from the synced match template.
+
+## Sync transaction permissions
+
+| type | permission | notes |
+| --- | --- | --- |
+| `attendance.upsert` | `training.edit` | Conflict when `expectedUpdatedAt` or `occurredAt` loses to a newer server row with different status/remarks. Status must be in `attendance_status`. |
+| `assessment.submit` | `performance.create` | Template kind must be `assessment`. |
+| `evaluation.submit` | `performance.create` | Template kind must be `evaluation`. |
+| `match.event` | `performance.create` plus recorder check | `parameterVersionId` or `eventCode` required. |
+| `match.event.reversal` | `performance.create` or `performance.edit`, plus recorder check | Service then allows `performance.edit`, or `performance.create` on the caller's own event. `reversesClientTransactionId` or `reversesServerId` required. |
+| `availability.upsert` | `performance.edit` | Status must be in `availability_status`. |
+| `injury.upsert` | `medical.edit` | Status must be in `injury_status`. |
+
+Unknown types are rejected per item. HTTP stays 200.
+
+## Undo permissions
+
+Recording a match event requires `performance.create`. REST reverse requires `performance.create` or `performance.edit` (`apps/api/src/routes/performance.ts` lines 420–427). The service then allows `performance.edit`, or `performance.create` when the caller recorded the original event (`apps/api/src/services/performance.ts` lines 619–624). Sync `match.event.reversal` uses the same route-level split and then the same service rule (`apps/api/src/services/sync.ts` lines 539–569).
+
+Live check: a user with `players.view`, `fixtures.view`, `performance.view` and `performance.create` recorded a match event (`201`) and reversed that own event (`201`). The same user received `403` when reversing an event recorded by the club admin.
+
+## Sync pull safety
+
+Config and squad pulls take `pg_advisory_xact_lock` for the tenant (`apps/api/src/services/sync.ts` lines 66–68, 91 and 229). Writes to the synced tables take the same lock and bump `updated_at` (`apps/api/drizzle/0005_sync_pull_safety.sql`). `changedSince` still keeps a row only when `updatedAt` is strictly after `since`. A row committed during a pull is returned on the next pull. `hasMore` is always `false`.
