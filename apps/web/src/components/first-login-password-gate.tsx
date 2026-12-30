@@ -95,8 +95,8 @@ export function FirstLoginPasswordGate({
           />
         </FormField>
 
-        <Button type="submit" variant="draft" className={authSubmitClass} disabled={saving}>
-          {saving ? 'Updating password...' : 'Save password & continue'}
+        <Button type="submit" variant="draft" className={authSubmitClass} loading={saving}>
+          {saving ? 'Updating password…' : 'Save password & continue'}
         </Button>
 
         <button

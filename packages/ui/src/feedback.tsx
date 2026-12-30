@@ -1,5 +1,12 @@
 import { Toaster, toast } from 'sonner';
-import { ErrorCode, type ApiErrorBody } from '@cluberp/shared';
+import type { ApiErrorBody } from '@cluberp/shared';
+
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+function readableError(message: string) {
+  const cleaned = message.replace(UUID_RE, ' ').replace(/\s{2,}/g, ' ').trim();
+  return cleaned || 'Something went wrong.';
+}
 
 export function FeedbackToaster() {
   return <Toaster position="top-center" offset={20} richColors closeButton />;
@@ -13,16 +20,11 @@ export const feedback = {
     toast.warning(message);
   },
   error(message: string) {
-    toast.error(message);
+    toast.error(readableError(message));
   },
   fromApi(error: ApiErrorBody) {
     const fields = error.fields ? ` ${Object.values(error.fields).join(' ')}` : '';
-    const showReference =
-      error.code !== ErrorCode.VALIDATION_FAILED && Boolean(error.correlationId);
-    toast.error(
-      `${error.message}${fields}`.trim(),
-      showReference ? { description: error.correlationId } : undefined,
-    );
+    toast.error(readableError(`${error.message}${fields}`));
   },
   progress(message: string) {
     return toast.loading(message);

@@ -1718,6 +1718,16 @@ select {
   background-color: var(--color-bg);
 }
 
+.ibilz-data-table-row.is-selected > td,
+.ibilz-data-table-row.is-selected > td.is-sticky-right {
+  background: var(--color-brand-tint);
+}
+
+.ibilz-data-table-row.is-selected:hover > td,
+.ibilz-data-table-row.is-selected:hover > td.is-sticky-right {
+  background: color-mix(in srgb, var(--color-brand) 14%, var(--color-surface));
+}
+
 .ibilz-data-table-wrap.is-compact {
   gap: 12px;
 }
@@ -2170,6 +2180,16 @@ select {
   color: var(--color-muted);
   font-size: 1.125rem;
   font-weight: 600;
+}
+
+.ibilz-loading-spinner {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 3px solid rgb(61 43 255 / 0.18);
+  border-top-color: var(--color-brand);
+  border-radius: 50%;
+  animation: ibilz-btn-spin 0.7s linear infinite;
 }
 
 .ibilz-empty-state--error .ibilz-empty-state__icon {

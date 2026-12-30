@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -6,7 +6,8 @@ import { IconCamera } from '@tabler/icons-react';
 import type { ListResponse } from '@cluberp/shared';
 import { Button, DataTable, FilterBar, FormField, Modal, PageHeader, StatusBadge, TextInput, feedback } from '@cluberp/ui';
 import { api, ApiClientError, apiDownload } from '../api.js';
-import { ACTION_COLUMN_BASE, EditActionButton, RowActions } from '../row-actions.js';
+import { ACTION_COLUMN_BASE, EditActionButton, RowActionIcon, RowActions } from '../row-actions.js';
+import { MembershipRenewModal, type RenewableMember } from '../components/membership-renew-modal.js';
 import { useListPaging } from '../use-list-paging.js';
 
 type Member = {
@@ -22,6 +23,8 @@ type Member = {
   batchYear?: number | null;
   photoData?: string | null;
   subscriptionStatus: string;
+  planName?: string | null;
+  endDate?: string | null;
 };
 
 type MemberForm = {
@@ -68,11 +71,48 @@ function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 
+function SelectAllCheckbox({
+  checked,
+  indeterminate,
+  disabled,
+  onChange,
+}: {
+  checked: boolean;
+  indeterminate: boolean;
+  disabled?: boolean;
+  onChange: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminate;
+  }, [indeterminate]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      aria-label="Select all members on this page"
+      checked={checked}
+      disabled={disabled}
+      onChange={onChange}
+    />
+  );
+}
+
 export function MembersPage() {
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Member | null>(null);
   const [form, setForm] = useState<MemberForm>(EMPTY_MEMBER_FORM);
+  const [selectedMembers, setSelectedMembers] = useState<RenewableMember[]>([]);
+  const [renewMembers, setRenewMembers] = useState<RenewableMember[]>([]);
+  const selectedIds = selectedMembers.map((member) => member.id);
+  const toggleMemberSelection = (row: Member) => {
+    setSelectedMembers((current) =>
+      current.some((member) => member.id === row.id)
+        ? current.filter((member) => member.id !== row.id)
+        : [...current, { id: row.id, code: row.code, firstName: row.firstName, lastName: row.lastName }],
+    );
+  };
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const { offset, setOffset, limit, setLimit } = useListPaging();
   const queryClient = useQueryClient();
@@ -80,6 +120,7 @@ export function MembersPage() {
     queryKey: ['members', search, offset, limit],
     queryFn: () => api<ListResponse<Member>>(`/v1/members?limit=${limit}&offset=${offset}&search=${encodeURIComponent(search)}`),
   });
+  const pageRows = query.data?.items ?? [];
   const set = (key: keyof MemberForm, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
   const save = useMutation({
     mutationFn: () => {
@@ -157,6 +198,13 @@ export function MembersPage() {
               <input type="file" accept=".csv" className="hidden" onChange={(e) => e.target.files?.[0] && importCsv.mutate(e.target.files[0])} />
             </label>
             <Button
+              variant="secondary"
+              disabled={selectedIds.length === 0}
+              onClick={() => setRenewMembers(selectedMembers)}
+            >
+              Record payment{selectedIds.length ? ` (${selectedIds.length})` : ''}
+            </Button>
+            <Button
               onClick={() => {
                 setEdit(null);
                 setForm(EMPTY_MEMBER_FORM);
@@ -173,14 +221,63 @@ export function MembersPage() {
         loading={query.isLoading}
         onPageChange={setOffset}
         onLimitChange={setLimit}
+        getRowKey={(row) => row.id}
+        getRowClassName={(row) => (selectedIds.includes(row.id) ? 'is-selected' : undefined)}
+        onRowClick={(row) => toggleMemberSelection(row)}
         columns={[
+          {
+            id: 'select',
+            header: '',
+            pickerLabel: 'Select',
+            pickerLocked: true,
+            className: 'w-10',
+            headerClassName: 'w-10',
+            headerContent: (
+              <SelectAllCheckbox
+                checked={pageRows.length > 0 && pageRows.every((row) => selectedIds.includes(row.id))}
+                indeterminate={pageRows.some((row) => selectedIds.includes(row.id)) && !pageRows.every((row) => selectedIds.includes(row.id))}
+                disabled={pageRows.length === 0}
+                onChange={() => {
+                  const allSelected = pageRows.length > 0 && pageRows.every((row) => selectedIds.includes(row.id));
+                  setSelectedMembers((current) => {
+                    if (allSelected) return current.filter((member) => !pageRows.some((row) => row.id === member.id));
+                    const next = [...current];
+                    for (const row of pageRows) {
+                      if (!next.some((member) => member.id === row.id)) {
+                        next.push({ id: row.id, code: row.code, firstName: row.firstName, lastName: row.lastName });
+                      }
+                    }
+                    return next;
+                  });
+                }}
+              />
+            ),
+            cell: (row) => (
+              <input
+                type="checkbox"
+                aria-label={`Select ${row.firstName} ${row.lastName}`}
+                checked={selectedIds.includes(row.id)}
+                onChange={() => toggleMemberSelection(row)}
+                onClick={(event) => event.stopPropagation()}
+              />
+            ),
+          },
           { id: 'code', header: 'Code', className: 'w-32 whitespace-nowrap', headerClassName: 'w-32', cell: (row) => row.code },
           { id: 'name', header: 'Name', cell: (row) => <Link to={`/members/${row.code}`}>{row.firstName} {row.lastName}</Link> },
+          { id: 'plan', header: 'Plan', cell: (row) => row.planName ?? '—' },
+          { id: 'expires', header: 'Expires', className: 'w-32 whitespace-nowrap', headerClassName: 'w-32', cell: (row) => row.endDate ?? '—' },
           { id: 'status', header: 'Status', className: 'w-32 whitespace-nowrap', headerClassName: 'w-32', cell: (row) => <StatusBadge status={row.subscriptionStatus} /> },
           {
             ...ACTION_COLUMN_BASE,
             cell: (row) => (
               <RowActions>
+                <RowActionIcon label="Record payment" tone="success" onClick={() => setRenewMembers([row])}>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden>
+                    <rect x="3" y="6" width="18" height="12" rx="2" />
+                    <path d="M3 10h18" />
+                    <path d="M7 15h4" />
+                  </svg>
+                </RowActionIcon>
                 <EditActionButton
                   onClick={() => {
                     setEdit(row);
@@ -192,6 +289,17 @@ export function MembersPage() {
             ),
           },
         ]}
+      />
+      <MembershipRenewModal
+        open={renewMembers.length > 0}
+        members={renewMembers}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setRenewMembers([]);
+        }}
+        onCompleted={() => {
+          setSelectedMembers([]);
+          void queryClient.invalidateQueries({ queryKey: ['members'] });
+        }}
       />
       <Modal
         open={open}
@@ -342,28 +450,18 @@ export function MembersPage() {
 export function MemberProfilePage() {
   const { id } = useParams();
   const queryClient = useQueryClient();
+  const [renewOpen, setRenewOpen] = useState(false);
   const query = useQuery({
     queryKey: ['member', id],
     queryFn: () =>
       api<{
         id: string;
+        code: string;
         firstName: string;
         lastName: string;
         status: string;
         dues: Array<{ id: string; amount: string; dueDate: string; status: string }>;
       }>(`/v1/members/${id}`),
-  });
-  const plans = useQuery({
-    queryKey: ['plans'],
-    queryFn: () => api<{ items: Array<{ id: string; name: string }> }>('/v1/membership-plans'),
-  });
-  const assign = useMutation({
-    mutationFn: () =>
-      api(`/v1/members/${id}/subscriptions`, {
-        method: 'POST',
-        body: JSON.stringify({ planId: plans.data?.items[0]?.id, startDate: new Date().toISOString().slice(0, 10) }),
-      }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['member', id] }),
   });
   const pay = useMutation({
     mutationFn: (due: { id: string; amount: string }) =>
@@ -381,7 +479,7 @@ export function MemberProfilePage() {
   return (
     <div className="space-y-4">
       <PageHeader title={`${member.firstName} ${member.lastName}`} />
-      <Button onClick={() => assign.mutate()}>Assign / renew subscription</Button>
+      <Button onClick={() => setRenewOpen(true)}>Record subscription payment</Button>
       {member.dues.map((due) => (
         <div key={due.id} className="flex items-center gap-3">
           <span>{due.dueDate} · {due.amount}</span>
@@ -389,6 +487,15 @@ export function MemberProfilePage() {
           {due.status !== 'paid' ? <Button onClick={() => pay.mutate(due)}>Record payment</Button> : null}
         </div>
       ))}
+      <MembershipRenewModal
+        open={renewOpen}
+        members={[{ id: member.id, code: member.code, firstName: member.firstName, lastName: member.lastName }]}
+        onOpenChange={setRenewOpen}
+        onCompleted={() => {
+          void queryClient.invalidateQueries({ queryKey: ['member', id] });
+          void queryClient.invalidateQueries({ queryKey: ['members'] });
+        }}
+      />
     </div>
   );
 }

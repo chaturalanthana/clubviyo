@@ -10,6 +10,7 @@ export type ShareablePdfDocument = {
   blob: Blob;
   blobUrl: string;
   toEmail?: string;
+  ccEmail?: string;
   phone?: string;
   defaultSubject?: string;
   defaultBody?: string;
@@ -277,13 +278,14 @@ function DocumentEmailForm({
         : [];
   const [selectedKeys, setSelectedKeys] = useState<string[]>(() => attachmentItems.map((item) => item.key));
   const initialTo = document?.toEmail?.trim() ? splitEmails(document.toEmail) : [];
+  const initialCc = document?.ccEmail?.trim() ? splitEmails(document.ccEmail) : [];
   const [toList, setToList] = useState<string[]>(initialTo);
   const toListRef = useRef<string[]>(initialTo);
   const [toQuery, setToQuery] = useState('');
   const [subject, setSubject] = useState(document?.defaultSubject ?? document?.title ?? '');
   const [body, setBody] = useState(document?.defaultBody ?? '');
-  const [extraCc, setExtraCc] = useState<string[]>([]);
-  const extraCcRef = useRef<string[]>([]);
+  const [extraCc, setExtraCc] = useState<string[]>(initialCc);
+  const extraCcRef = useRef<string[]>(initialCc);
   const ccDraftRef = useRef<HTMLInputElement>(null);
   const toInputRef = useRef<HTMLInputElement>(null);
   const [ccQuery, setCcQuery] = useState('');
@@ -316,12 +318,15 @@ function DocumentEmailForm({
 
   useEffect(() => {
     const nextTo = document?.toEmail?.trim() ? splitEmails(document.toEmail) : [];
+    const nextCc = document?.ccEmail?.trim()
+      ? splitEmails(document.ccEmail).filter((email) => !nextTo.some((to) => to.toLowerCase() === email.toLowerCase()))
+      : [];
     replaceToList(nextTo);
     setToQuery('');
     if (toInputRef.current) toInputRef.current.value = '';
     setSubject(document?.defaultSubject ?? document?.title ?? '');
     setBody(document?.defaultBody ?? '');
-    replaceExtraCc([]);
+    replaceExtraCc(nextCc);
     setCcQuery('');
     setAddressMenu(null);
     if (ccDraftRef.current) ccDraftRef.current.value = '';

@@ -131,6 +131,15 @@ export const assignSubscriptionSchema = z.object({
   startDate: z.string().min(8),
 });
 
+export const renewSubscriptionsSchema = z
+  .object({
+    memberIds: z.array(z.string().uuid()).min(1, 'Select at least one member.').max(100),
+    planId: z.string().uuid(),
+    paidOn: z.string().min(8),
+    paymentMethodId: z.string().uuid().nullable().optional(),
+  })
+  .strict();
+
 export const recordPaymentSchema = z.object({
   amount: money,
   paidOn: z.string().min(8),

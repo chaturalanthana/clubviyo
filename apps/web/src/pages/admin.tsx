@@ -35,8 +35,10 @@ export function AdminLoginPage() {
   const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
   const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
+    setSigningIn(true);
     try {
       const result = await platformApi<{ accessToken: string; admin: { id: string; email: string; displayName: string } }>(
         '/v1/platform/auth/login',
@@ -45,6 +47,7 @@ export function AdminLoginPage() {
       auth.setSession(result.accessToken, { admin: result.admin });
       navigate('/admin');
     } catch (error) {
+      setSigningIn(false);
       if (error instanceof PlatformApiClientError) feedback.fromApi(error.body);
       else feedback.error('Sign-in failed.');
     }
@@ -59,7 +62,9 @@ export function AdminLoginPage() {
         <FormField label="Password" htmlFor="platform-password">
           <TextInput id="platform-password" type="password" className={fieldInputClass} value={password} onChange={(e) => setPassword(e.target.value)} />
         </FormField>
-        <Button type="submit" className={authSubmitClass}>Sign in</Button>
+        <Button type="submit" className={authSubmitClass} loading={signingIn}>
+          {signingIn ? 'Signing in…' : 'Sign in'}
+        </Button>
       </form>
     </AuthLayout>
   );

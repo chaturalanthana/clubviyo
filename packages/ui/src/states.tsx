@@ -22,7 +22,8 @@ function EmptyIcon() {
 
 export function LoadingState({ label = 'Loading…' }: { label?: string }) {
   return (
-    <div className="ibilz-empty-state ibilz-empty-state--loading">
+    <div className="ibilz-empty-state ibilz-empty-state--loading" role="status" aria-live="polite" aria-busy="true">
+      <span className="ibilz-loading-spinner" aria-hidden />
       <p className="ibilz-empty-state__title">{label}</p>
     </div>
   );
@@ -48,7 +49,14 @@ export function EmptyState({
   );
 }
 
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+
+function readableDetail(detail: string) {
+  return detail.replace(UUID_RE, ' ').replace(/\s{2,}/g, ' ').trim();
+}
+
 export function ErrorState({ title, detail }: { title: string; detail?: string }) {
+  const readable = detail ? readableDetail(detail) : '';
   return (
     <div className="ibilz-empty-state ibilz-empty-state--error" role="alert">
       <div className="ibilz-empty-state__icon" aria-hidden>
@@ -67,7 +75,7 @@ export function ErrorState({ title, detail }: { title: string; detail?: string }
         </svg>
       </div>
       <p className="ibilz-empty-state__title">{title}</p>
-      {detail ? <p className="ibilz-empty-state__detail">{detail}</p> : null}
+      {readable ? <p className="ibilz-empty-state__detail">{readable}</p> : null}
     </div>
   );
 }

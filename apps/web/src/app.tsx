@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
-import { PageActionsProvider } from '@cluberp/ui';
+import { LoadingState, PageActionsProvider } from '@cluberp/ui';
 import { AuthProvider, useAuth } from './auth.js';
 import { PlatformAuthProvider, usePlatformAuth } from './platform-auth.js';
 import { LoginPage } from './pages/login.js';
+import { SignupPage } from './pages/signup.js';
+import { VerifyEmailPage } from './pages/verify-email.js';
 import { ResetPasswordPage } from './pages/reset-password.js';
 import { Shell } from './pages/shell.js';
 import { DashboardPage } from './pages/dashboard.js';
@@ -13,7 +15,6 @@ import { RoleFormPage, RolesPage } from './pages/roles.js';
 import {
   ClubSettingsPage,
   PlansPage,
-  ProvidersPage,
   RegistryRoutePage,
   SeasonsPage,
 } from './pages/config.js';
@@ -38,7 +39,13 @@ import { useParams } from 'react-router-dom';
 
 function Private({ children }: { children: ReactNode }) {
   const auth = useAuth();
-  if (!auth.ready) return null;
+  if (!auth.ready) {
+    return (
+      <div className="flex min-h-dvh items-center justify-center bg-[var(--color-bg)]">
+        <LoadingState label="Loading your club…" />
+      </div>
+    );
+  }
   if (!auth.accessToken) return <Navigate to="/login" replace />;
   return children;
 }
@@ -61,6 +68,8 @@ export function App() {
         <PageActionsProvider>
           <Routes>
             <Route path="/login" element={<LoginPage />} />
+            <Route path="/signup" element={<SignupPage />} />
+            <Route path="/verify-email" element={<VerifyEmailPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/admin/login" element={<AdminLoginPage />} />
             <Route
@@ -112,7 +121,7 @@ export function App() {
               <Route path="config/document-designer" element={<DocumentDesignerPage />} />
               <Route path="config/plans" element={<PlansPage />} />
               <Route path="config/seasons" element={<SeasonsPage />} />
-              <Route path="config/providers" element={<ProvidersPage />} />
+              <Route path="config/providers" element={<Navigate to="/config/club" replace />} />
               <Route path="config/:key" element={<RegistryPage />} />
             </Route>
           </Routes>

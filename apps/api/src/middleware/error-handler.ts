@@ -11,10 +11,9 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
   logger.error({ err, correlationId }, 'Unhandled error');
-  const detail = err instanceof Error ? err.message : 'Unknown error';
   res.status(500).json({
     code: ErrorCode.INTERNAL,
-    message: process.env.NODE_ENV === 'production' ? 'An unexpected error occurred.' : detail,
+    message: 'An unexpected error occurred.',
     correlationId,
   });
 }

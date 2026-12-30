@@ -3,6 +3,7 @@ export * from './users.js';
 export * from './sessions.js';
 export * from './platform.js';
 export * from './password-reset.js';
+export * from './email-verification.js';
 export * from './rbac.js';
 export * from './audit.js';
 export * from './master-data.js';

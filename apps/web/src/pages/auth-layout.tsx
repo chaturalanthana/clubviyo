@@ -1,4 +1,4 @@
-﻿import type { ReactNode } from 'react';
+﻿import { useEffect, useState, type ReactNode } from 'react';
 import { IconCalendarEvent, IconMessage, IconUsers } from '@tabler/icons-react';
 import { SportsBgAnimation } from '../components/sports-bg-animation.js';
 
@@ -38,6 +38,38 @@ export function EyeIcon({ off }: { off?: boolean }) {
 export const fieldInputClass =
   '!h-12 w-full min-w-0 !rounded-full border-[var(--color-line)] bg-[var(--color-bg)] px-5';
 export const authSubmitClass = '!h-12 w-full !rounded-full text-[15px]';
+
+export function AuthPending({ label = 'Loading…' }: { label?: string }) {
+  return (
+    <div
+      className="flex min-h-[220px] flex-col items-center justify-center gap-3"
+      role="status"
+      aria-live="polite"
+      aria-busy="true"
+    >
+      <span
+        className="h-8 w-8 animate-spin rounded-full border-[3px] border-[var(--color-brand)]/20 border-t-[var(--color-brand)]"
+        aria-hidden
+      />
+      <p className="text-sm font-medium text-[var(--color-muted)]">{label}</p>
+    </div>
+  );
+}
+
+export function usePaintReady() {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let inner = 0;
+    const outer = requestAnimationFrame(() => {
+      inner = requestAnimationFrame(() => setReady(true));
+    });
+    return () => {
+      cancelAnimationFrame(outer);
+      cancelAnimationFrame(inner);
+    };
+  }, []);
+  return ready;
+}
 
 const highlights = [
   { icon: IconCalendarEvent, title: 'Teams & fixtures', note: 'Squads, match days and results in one calendar.' },

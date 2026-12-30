@@ -13,6 +13,8 @@ import { useTableColumnPreferences } from './table-column-preferences.js';
 export type Column<T> = {
   id: string;
   header: string;
+  /** Rendered in the header cell instead of the header text. */
+  headerContent?: ReactNode;
   cell: (row: T) => ReactNode;
   className?: string;
   headerClassName?: string;
@@ -495,11 +497,11 @@ export function DataTable<T>({
                 >
                   {onSort ? (
                     <button type="button" onClick={() => onSort(column.id)}>
-                      {column.header}
+                      {column.headerContent ?? column.header}
                       {sort?.startsWith(`${column.id}.`) ? ` · ${sort.split('.')[1]}` : ''}
                     </button>
                   ) : (
-                    column.header
+                    column.headerContent ?? column.header
                   )}
                 </th>
               );

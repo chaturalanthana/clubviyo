@@ -43,6 +43,10 @@ export async function authenticate(req: Request, _res: Response, next: NextFunct
         next(Errors.unauthenticated('User is not active.'));
         return;
       }
+      if (!user.emailVerifiedAt) {
+        next(Errors.emailNotVerified('Verify your email before signing in. Check your inbox, or resend the verification email.'));
+        return;
+      }
       req.auth = {
         userId: user.id,
         sessionId: session.id,

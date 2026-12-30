@@ -32,6 +32,7 @@ import {
   notificationTemplateSchema,
   playerSchema,
   recordPaymentSchema,
+  renewSubscriptionsSchema,
   squadSchema,
   staffSchema,
   trainingSessionSchema,
@@ -506,6 +507,25 @@ export function createApp() {
     }
   });
 
+  tenant.get('/members/subscription-options', requirePermission('members.view'), async (req, res, next) => {
+    try {
+      res.json(await club.listSubscriptionOptions(req.tenant!));
+    } catch (error) {
+      next(error);
+    }
+  });
+  tenant.post(
+    '/members/subscriptions/renew',
+    requirePermission('members.edit'),
+    validateBody(renewSubscriptionsSchema),
+    async (req, res, next) => {
+      try {
+        res.status(201).json(await club.renewMemberSubscriptions(req.tenant!, req.body));
+      } catch (error) {
+        next(error);
+      }
+    },
+  );
   tenant.get('/members', requirePermission('members.view'), async (req, res, next) => {
     try {
       res.json(await club.listMembers(req.tenant!, req.query as Record<string, unknown>));

@@ -75,6 +75,7 @@ export async function createUser(
         passwordHash: await argon2.hash(input.password),
         displayName: input.displayName,
         mustChangePassword: true,
+        emailVerifiedAt: new Date(),
       });
     }
     const [role] = await tx

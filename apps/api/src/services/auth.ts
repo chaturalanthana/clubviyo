@@ -1,6 +1,7 @@
 import argon2 from 'argon2';
 import { and, eq, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.js';
+import { emailVerificationTokens } from '../db/schema/email-verification.js';
 import { passwordResetTokens } from '../db/schema/password-reset.js';
 import { sessions } from '../db/schema/sessions.js';
 import { users } from '../db/schema/users.js';
@@ -8,7 +9,8 @@ import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail, randomToken, sha256 } from '../lib/ids.js';
 import { hashRefreshToken, issueRefreshToken, signAccessToken } from '../lib/tokens.js';
 import { listMembershipsForUser } from '../repositories/rbac.js';
-import { enqueueNotification } from './notifications.js';
+import { sendPasswordResetEmail } from './password-reset-email.js';
+import { sendVerificationEmail } from './verification-email.js';
 import { loadConfig } from '../config.js';
 
 export async function login(input: {
@@ -28,6 +30,9 @@ export async function login(input: {
   }
   const ok = await argon2.verify(user.passwordHash, input.password);
   if (!ok) throw Errors.unauthenticated('Email or password is incorrect.');
+  if (!user.emailVerifiedAt) {
+    throw Errors.emailNotVerified('Verify your email before signing in. Check your inbox, or resend the verification email.');
+  }
 
   const refresh = issueRefreshToken();
   const sessionId = newId();
@@ -65,9 +70,95 @@ export async function refreshSession(refreshToken: string | undefined) {
   if (!session || session.expiresAt.getTime() <= Date.now()) {
     throw Errors.unauthenticated('Session is expired or revoked.');
   }
+  const [user] = await db.select().from(users).where(eq(users.id, session.userId)).limit(1);
+  if (!user || user.status !== 'active') throw Errors.unauthenticated();
+  if (!user.emailVerifiedAt) {
+    throw Errors.emailNotVerified('Verify your email before signing in. Check your inbox, or resend the verification email.');
+  }
   return {
     accessToken: await signAccessToken({ sub: session.userId, sessionId: session.id, aud: 'tenant' }),
   };
+}
+
+export async function issueEmailVerification(userId: string) {
+  const db = getDb();
+  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) throw Errors.notFound('Account not found.');
+  if (user.emailVerifiedAt) {
+    return { message: 'This email is already verified. Sign in to continue.' };
+  }
+  await db
+    .update(emailVerificationTokens)
+    .set({ usedAt: new Date() })
+    .where(and(eq(emailVerificationTokens.userId, user.id), isNull(emailVerificationTokens.usedAt)));
+  const token = randomToken();
+  await db.insert(emailVerificationTokens).values({
+    id: newId(),
+    userId: user.id,
+    tokenHash: sha256(token),
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+  });
+  const verifyUrl = `${loadConfig().EMAIL_APP_URL.replace(/\/+$/, '')}/verify-email?token=${token}`;
+  const memberships = await listMembershipsForUser(user.id);
+  await sendVerificationEmail({
+    to: user.email,
+    displayName: user.displayName,
+    clubName: memberships[0]?.tenantName ?? 'ClubViYo',
+    verifyUrl,
+  });
+  return {
+    message: 'A verification email has been sent. Verify your email before signing in.',
+  };
+}
+
+export async function resendEmailVerification(email: string, password: string) {
+  const db = getDb();
+  const [user] = await db
+    .select()
+    .from(users)
+    .where(eq(users.emailNormalized, normalizeEmail(email)))
+    .limit(1);
+  if (!user || user.status !== 'active') {
+    throw Errors.unauthenticated('Email or password is incorrect.');
+  }
+  const ok = await argon2.verify(user.passwordHash, password);
+  if (!ok) throw Errors.unauthenticated('Email or password is incorrect.');
+  if (user.emailVerifiedAt) {
+    throw Errors.invalidState('This email is already verified. Sign in to continue.');
+  }
+  return issueEmailVerification(user.id);
+}
+
+export async function verifyEmail(token: string) {
+  const db = getDb();
+  const tokenHash = sha256(token);
+  const [row] = await db
+    .select()
+    .from(emailVerificationTokens)
+    .where(eq(emailVerificationTokens.tokenHash, tokenHash))
+    .limit(1);
+  if (!row || row.expiresAt.getTime() <= Date.now()) {
+    throw Errors.validation('Verification link is invalid or expired. Request a new email from the sign-in page.');
+  }
+  const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
+  if (!user) {
+    throw Errors.validation('Verification link is invalid or expired. Request a new email from the sign-in page.');
+  }
+  if (user.emailVerifiedAt) {
+    if (!row.usedAt) {
+      await db.update(emailVerificationTokens).set({ usedAt: new Date() }).where(eq(emailVerificationTokens.id, row.id));
+    }
+    return { message: 'Email verified. You can sign in now.' };
+  }
+  if (row.usedAt) {
+    throw Errors.validation('Verification link is invalid or expired. Request a new email from the sign-in page.');
+  }
+  await db
+    .update(users)
+    .set({ emailVerifiedAt: new Date(), updatedAt: new Date() })
+    .where(eq(users.id, row.userId));
+  await db.update(emailVerificationTokens).set({ usedAt: new Date() }).where(eq(emailVerificationTokens.id, row.id));
+  return { message: 'Email verified. You can sign in now.' };
 }
 
 export async function logout(refreshToken: string | undefined) {
@@ -87,7 +178,11 @@ export async function requestPasswordReset(email: string) {
     .where(eq(users.emailNormalized, normalizeEmail(email)))
     .limit(1);
   const message = 'If an account exists, reset instructions have been sent.';
-  if (!user) return { message };
+  if (!user || user.status !== 'active') return { message };
+  await db
+    .update(passwordResetTokens)
+    .set({ usedAt: new Date() })
+    .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
   const token = randomToken();
   await db.insert(passwordResetTokens).values({
     id: newId(),
@@ -95,25 +190,18 @@ export async function requestPasswordReset(email: string) {
     tokenHash: sha256(token),
     expiresAt: new Date(Date.now() + 60 * 60 * 1000),
   });
-  const url = `${loadConfig().EMAIL_APP_URL}/reset-password?token=${token}`;
+  const url = `${loadConfig().EMAIL_APP_URL.replace(/\/+$/, '')}/reset-password?token=${token}`;
   const memberships = await listMembershipsForUser(user.id);
-  const tenantId = memberships[0]?.tenantId;
-  if (tenantId) {
-    await enqueueNotification({
-      tenantId,
-      channel: 'email',
-      recipient: user.email,
-      subject: 'Reset your ClubERP password',
-      body: `Reset your password: ${url}`,
-    });
-  }
-  return {
-    message,
-    resetUrl: loadConfig().isProd ? undefined : url,
-  };
+  await sendPasswordResetEmail({
+    to: user.email,
+    displayName: user.displayName,
+    clubName: memberships[0]?.tenantName ?? 'ClubViYo',
+    resetUrl: url,
+  });
+  return { message };
 }
 
-export async function resetPassword(token: string, password: string) {
+async function findValidPasswordReset(token: string) {
   const db = getDb();
   const [row] = await db
     .select()
@@ -121,14 +209,38 @@ export async function resetPassword(token: string, password: string) {
     .where(and(eq(passwordResetTokens.tokenHash, sha256(token)), isNull(passwordResetTokens.usedAt)))
     .limit(1);
   if (!row || row.expiresAt.getTime() <= Date.now()) {
-    throw Errors.validation('Reset link is invalid or expired.');
+    throw Errors.validation('This reset link is invalid or expired. Request a new email from the sign-in page.');
   }
+  const [user] = await db.select().from(users).where(eq(users.id, row.userId)).limit(1);
+  if (!user || user.status !== 'active') {
+    throw Errors.validation('This reset link is invalid or expired. Request a new email from the sign-in page.');
+  }
+  return { row, user };
+}
+
+export async function verifyPasswordReset(token: string) {
+  const { user } = await findValidPasswordReset(token);
+  return {
+    message: 'Email verified. Choose a new password to finish resetting your account.',
+    email: user.email,
+  };
+}
+
+export async function resetPassword(token: string, password: string) {
+  const db = getDb();
+  const { row, user } = await findValidPasswordReset(token);
   await db
     .update(users)
-    .set({ passwordHash: await argon2.hash(password), mustChangePassword: false, updatedAt: new Date() })
-    .where(eq(users.id, row.userId));
+    .set({
+      passwordHash: await argon2.hash(password),
+      mustChangePassword: false,
+      emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(users.id, user.id));
   await db.update(passwordResetTokens).set({ usedAt: new Date() }).where(eq(passwordResetTokens.id, row.id));
-  await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.userId, row.userId));
+  await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.userId, user.id));
+  return { message: 'Password updated. You can sign in now.' };
 }
 
 export async function changePassword(

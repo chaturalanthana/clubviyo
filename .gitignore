@@ -3,6 +3,7 @@ dist
 build
 coverage
 .turbo
+.env
 .env.*.local
 *.log
 .DS_Store
@@ -17,4 +18,3 @@ apps/api/dist
 apps/worker/dist
 packages/*/dist
 infra/database/dist
-config.bat

@@ -39,6 +39,8 @@ type ExpenseRow = {
   payee: string;
   categoryId?: string | null;
   paymentMethodId?: string | null;
+  playerId?: string | null;
+  staffId?: string | null;
   amount: string;
   incurredOn: string;
   status: string;
@@ -69,11 +71,30 @@ function clubDocumentBase(club: ClubSettingsLite | null | undefined) {
   };
 }
 
+function clubCcEmail(club: ClubSettingsLite | null | undefined, toEmail?: string) {
+  const email = club?.email?.trim();
+  if (!email) return undefined;
+  if (toEmail && email.toLowerCase() === toEmail.trim().toLowerCase()) return undefined;
+  return email;
+}
+
+function emailSignature(club: ClubSettingsLite | null | undefined) {
+  const base = clubDocumentBase(club);
+  return [base.clubName, base.clubPhone, base.clubEmail].filter(Boolean).join('\n');
+}
+
+function financeEmailLines(rows: Array<[string, string | null | undefined]>) {
+  return rows
+    .filter(([, value]) => Boolean(value?.trim()))
+    .map(([label, value]) => `${label}: ${value!.trim()}`)
+    .join('\n');
+}
+
 function shareableFromTemplate(
   templates: SavedTemplates | undefined,
   kind: DocumentKind,
   data: DocumentData,
-  meta: { title: string; filename: string; subject: string; body: string; whatsapp: string; toEmail?: string },
+  meta: { title: string; filename: string; subject: string; body: string; whatsapp: string; toEmail?: string; ccEmail?: string },
 ): ShareablePdfDocument {
   const blob = renderDocumentPdf(resolveTemplate(templates, kind), data);
   return {
@@ -82,6 +103,7 @@ function shareableFromTemplate(
     blob,
     blobUrl: URL.createObjectURL(blob),
     toEmail: meta.toEmail,
+    ccEmail: meta.ccEmail,
     defaultSubject: meta.subject,
     defaultBody: meta.body,
     whatsappMessage: meta.whatsapp,
@@ -114,15 +136,56 @@ function buildFinancePdfDocument(input: {
     purpose: input.purpose ?? '',
     notes: input.notes ?? '',
   };
-  const amount = resolveTokens(data).amount;
+  const tokens = resolveTokens(data);
+  const amount = tokens.amount;
+  const clubName = tokens.clubName;
   const title = isIncome ? `Payment Receipt ${input.number}` : `Payment Voucher ${input.number}`;
+  const details = financeEmailLines([
+    [isIncome ? 'Receipt number' : 'Voucher number', input.number],
+    [isIncome ? 'Date received' : 'Date', input.date],
+    [isIncome ? 'Received from' : 'Paid to', input.partyValue],
+    ['Amount', amount],
+    ['Payment method', input.method],
+    ['Purpose', input.purpose],
+    ['Notes', input.notes],
+  ]);
+  const body = isIncome
+    ? [
+        `Dear ${input.partyValue},`,
+        '',
+        `Thank you for your payment to ${clubName}. This email confirms that we have received the amount below. The official payment receipt is attached for your records.`,
+        '',
+        details,
+        '',
+        `If you have any questions about this payment, please contact ${clubName}.`,
+        '',
+        'Kind regards,',
+        emailSignature(input.club),
+      ].join('\n')
+    : [
+        `Dear ${input.partyValue},`,
+        '',
+        `Please find attached the payment voucher issued by ${clubName} for the payment recorded below.`,
+        '',
+        details,
+        '',
+        `If you have any questions about this payment, please contact ${clubName}.`,
+        '',
+        'Kind regards,',
+        emailSignature(input.club),
+      ].join('\n');
   return shareableFromTemplate(input.templates, isIncome ? 'receipt' : 'voucher', data, {
     title,
     filename: `${input.number}.pdf`,
     toEmail: input.toEmail,
-    subject: `${title} — ${input.partyValue}`,
-    body: `Hello,\n\nPlease find attached ${title.toLowerCase()} for ${input.partyValue} (${amount}, dated ${input.date}).\n\nThank you.`,
-    whatsapp: `Please find ${title} for ${input.partyValue} (${amount}, dated ${input.date}).`,
+    ccEmail: clubCcEmail(input.club, input.toEmail),
+    subject: isIncome
+      ? `Payment receipt ${input.number} from ${clubName}`
+      : `Payment voucher ${input.number} from ${clubName}`,
+    body,
+    whatsapp: isIncome
+      ? `Please find payment receipt ${input.number} from ${clubName} for ${input.partyValue} (${amount}, dated ${input.date}).`
+      : `Please find payment voucher ${input.number} from ${clubName} for ${input.partyValue} (${amount}, dated ${input.date}).`,
   });
 }
 
@@ -152,14 +215,33 @@ function buildCustomIncomePdfDocument(input: {
   const tokens = resolveTokens(data);
   const slug = input.customDoc.name.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '') || 'Document';
   const blob = renderDocumentPdf(input.customDoc.template, data);
+  const details = financeEmailLines([
+    ['Reference', input.number],
+    ['Date', input.date],
+    ['Name', input.partyValue],
+    ['Amount', tokens.amount],
+    ['Payment method', input.method],
+    ['Purpose', input.purpose?.trim() || 'Contribution'],
+    ['Notes', input.notes],
+  ]);
   return {
     title: `${input.customDoc.name} — ${input.partyValue}`,
     filename: `${slug}-${input.number}.pdf`,
     blob,
     blobUrl: URL.createObjectURL(blob),
     toEmail: input.toEmail,
-    defaultSubject: `${input.customDoc.name} — ${tokens.clubName}`,
-    defaultBody: `Dear ${input.partyValue},\n\nPlease find attached ${input.customDoc.name} from ${tokens.clubName} (${tokens.amount}, dated ${input.date}).\n\nWarm regards,\n${tokens.clubName}`,
+    ccEmail: clubCcEmail(input.club, input.toEmail),
+    defaultSubject: `${input.customDoc.name} ${input.number} from ${tokens.clubName}`,
+    defaultBody: [
+      `Dear ${input.partyValue},`,
+      '',
+      `Please find attached ${input.customDoc.name} from ${tokens.clubName}.`,
+      '',
+      details,
+      '',
+      'Kind regards,',
+      emailSignature(input.club),
+    ].join('\n'),
     whatsappMessage: `Please find ${input.customDoc.name} from ${tokens.clubName} for ${input.partyValue} (${tokens.amount}).`,
   };
 }
@@ -238,7 +320,7 @@ export function IncomePage() {
     setNotes('');
   };
   const create = useMutation({
-    mutationFn: () => {
+    mutationFn: (_emailAfterSave: boolean) => {
       const detailParts: string[] = [];
       if (pmKind === 'cheque') {
         if (chequeNumber.trim()) detailParts.push(`Cheque #: ${chequeNumber.trim()}`);
@@ -255,7 +337,7 @@ export function IncomePage() {
       }
       if (notes.trim()) detailParts.push(notes.trim());
 
-      return api('/v1/income', {
+      return api<IncomeRow>('/v1/income', {
         method: 'POST',
         body: JSON.stringify({
           categoryId: categoryId || categories.data?.items[0]?.id,
@@ -268,11 +350,12 @@ export function IncomePage() {
         }),
       });
     },
-    onSuccess: () => {
+    onSuccess: (row, emailAfterSave) => {
       feedback.success('Income recorded.');
       resetForm();
       setOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['income'] });
+      if (emailAfterSave) openReceipt(row, 'email');
     },
     onError: (error) => {
       if (error instanceof ApiClientError) feedback.fromApi(error.body);
@@ -371,7 +454,7 @@ export function IncomePage() {
           className="space-y-5"
           onSubmit={(event) => {
             event.preventDefault();
-            create.mutate();
+            create.mutate(true);
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
@@ -550,8 +633,19 @@ export function IncomePage() {
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
               Cancel
             </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={create.isPending}
+              onClick={(event) => {
+                if (!event.currentTarget.form?.reportValidity()) return;
+                create.mutate(false);
+              }}
+            >
+              Record income
+            </Button>
             <Button type="submit" disabled={create.isPending}>
-              {create.isPending ? 'Saving...' : 'Record income'}
+              {create.isPending ? 'Saving...' : 'Record & email receipt'}
             </Button>
           </div>
         </form>
@@ -599,12 +693,14 @@ export function ExpensesPage() {
   const players = useQuery({
     queryKey: ['players-select'],
     queryFn: () =>
-      api<ListResponse<{ id: string; code: string; firstName: string; lastName: string }>>('/v1/players?limit=100&offset=0'),
+      api<ListResponse<{ id: string; code: string; firstName: string; lastName: string; email?: string | null; guardianEmail?: string | null }>>(
+        '/v1/players?limit=100&offset=0',
+      ),
   });
   const staffMembers = useQuery({
     queryKey: ['staff-select'],
     queryFn: () =>
-      api<{ items: { id: string; code: string; firstName: string; lastName: string }[] }>('/v1/staff'),
+      api<{ items: { id: string; code: string; firstName: string; lastName: string; email?: string | null }[] }>('/v1/staff'),
   });
   const query = useQuery({
     queryKey: ['expenses', offset, limit],
@@ -641,7 +737,7 @@ export function ExpensesPage() {
     setNotes('');
   };
   const create = useMutation({
-    mutationFn: () => {
+    mutationFn: (_emailAfterSave: boolean) => {
       const detailParts: string[] = [];
       if (pmKind === 'cheque') {
         if (chequeNumber.trim()) detailParts.push(`Cheque #: ${chequeNumber.trim()}`);
@@ -667,7 +763,7 @@ export function ExpensesPage() {
         resolvedPayee = found ? `${found.firstName} ${found.lastName} (${found.code})`.trim() : resolvedPayee;
       }
 
-      return api('/v1/expenses', {
+      return api<ExpenseRow>('/v1/expenses', {
         method: 'POST',
         body: JSON.stringify({
           categoryId: categoryId || categories.data?.items[0]?.id,
@@ -681,11 +777,12 @@ export function ExpensesPage() {
         }),
       });
     },
-    onSuccess: () => {
+    onSuccess: (row, emailAfterSave) => {
       feedback.success('Expense recorded.');
       resetForm();
       setOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['expenses'] });
+      if (emailAfterSave) openVoucher(row, 'email');
     },
     onError: (error) => {
       if (error instanceof ApiClientError) feedback.fromApi(error.body);
@@ -704,6 +801,9 @@ export function ExpensesPage() {
   const openVoucher = (row: ExpenseRow, view: 'preview' | 'email') => {
     const method = (paymentMethods.data?.items ?? []).find((pm) => pm.id === row.paymentMethodId)?.name ?? null;
     const purpose = (categories.data?.items ?? []).find((c) => c.id === row.categoryId)?.name ?? null;
+    const player = row.playerId ? (players.data?.items ?? []).find((item) => item.id === row.playerId) : undefined;
+    const staffMember = row.staffId ? (staffMembers.data?.items ?? []).find((item) => item.id === row.staffId) : undefined;
+    const toEmail = player?.email?.trim() || player?.guardianEmail?.trim() || staffMember?.email?.trim() || undefined;
     const next = buildFinancePdfDocument({
       kind: 'expense',
       number: row.voucherNumber,
@@ -714,6 +814,7 @@ export function ExpensesPage() {
       method,
       purpose,
       notes: row.notes,
+      toEmail,
       club: clubSettings.data,
       templates: documentTemplates.data,
     });
@@ -759,7 +860,7 @@ export function ExpensesPage() {
           className="space-y-5"
           onSubmit={(event) => {
             event.preventDefault();
-            create.mutate();
+            create.mutate(true);
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
@@ -979,8 +1080,19 @@ export function ExpensesPage() {
             <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
               Cancel
             </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={create.isPending}
+              onClick={(event) => {
+                if (!event.currentTarget.form?.reportValidity()) return;
+                create.mutate(false);
+              }}
+            >
+              Record expense
+            </Button>
             <Button type="submit" disabled={create.isPending}>
-              {create.isPending ? 'Saving...' : 'Record expense'}
+              {create.isPending ? 'Saving...' : 'Record & email voucher'}
             </Button>
           </div>
         </form>

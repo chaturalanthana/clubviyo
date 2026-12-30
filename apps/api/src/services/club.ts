@@ -4,7 +4,7 @@ import {
   resolveMemberStatus,
   type NamedRegistryKey,
 } from '@cluberp/shared';
-import { and, desc, eq, ilike, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
@@ -29,13 +29,17 @@ import {
   trainingAttendance,
   trainingSessions,
 } from '../db/schema/rugby.js';
-import { tenantSettings } from '../db/schema/tenants.js';
+import { tenantSettings, tenants } from '../db/schema/tenants.js';
 import { Errors } from '../errors/app-error.js';
 import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
 import { newId } from '../lib/ids.js';
+import { logger } from '../lib/logger.js';
 import { writeAudit } from './audit.js';
+import { sendMemberWelcomeEmail } from './member-welcome-email.js';
+import { sendSubscriptionPaymentEmail } from './subscription-payment-email.js';
 import { enqueueNotification } from './notifications.js';
 import { nextCode, nextDocumentNumber, searchText } from './sequences.js';
+import { renderDocumentPdf, resolveTemplate, type SavedTemplates } from '../lib/document-templates.js';
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -319,8 +323,47 @@ export async function getMember(ctx: TenantContext, idOrCode: string) {
   });
 }
 
+async function sendNewMemberWelcome(ctx: TenantContext, row: typeof members.$inferSelect) {
+  const email = row.email?.trim();
+  if (!email || row.emailOptIn === false) return;
+  try {
+    const profile = await withTenantTransaction(ctx.tenantId, async (tx) => {
+      const [club] = await tx
+        .select({
+          name: tenants.name,
+          legalName: tenantSettings.legalName,
+          email: tenantSettings.email,
+          mobile: tenantSettings.mobile,
+          addressLine1: tenantSettings.addressLine1,
+          city: tenantSettings.city,
+          country: tenantSettings.country,
+          logoData: tenantSettings.logoData,
+        })
+        .from(tenants)
+        .leftJoin(tenantSettings, eq(tenantSettings.tenantId, tenants.id))
+        .where(eq(tenants.id, ctx.tenantId))
+        .limit(1);
+      return club;
+    });
+    await sendMemberWelcomeEmail({
+      to: email,
+      firstName: row.firstName,
+      lastName: row.lastName,
+      memberCode: row.code,
+      joinedOn: row.joinedOn,
+      clubName: profile?.legalName?.trim() || profile?.name || 'Your club',
+      clubEmail: profile?.email,
+      clubPhone: profile?.mobile,
+      clubAddress: [profile?.addressLine1, profile?.city, profile?.country].map((part) => part?.trim()).filter(Boolean).join(', '),
+      clubLogoData: profile?.logoData,
+    });
+  } catch (error) {
+    logger.error({ err: error, event: 'member_welcome_email.failed', memberId: row.id });
+  }
+}
+
 export async function saveMember(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  const row = await withTenantTransaction(ctx.tenantId, async (tx) => {
     const firstName = String(input.firstName ?? '');
     const lastName = String(input.lastName ?? '');
     const payload = {
@@ -341,21 +384,23 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
       updatedAt: new Date(),
     };
     if (id) {
-      const [row] = await tx
+      const [updated] = await tx
         .update(members)
         .set(payload)
         .where(and(eq(members.id, id), eq(members.tenantId, ctx.tenantId)))
         .returning();
-      if (!row) throw Errors.notFound();
-      return row;
+      if (!updated) throw Errors.notFound();
+      return updated;
     }
     const code = await nextCode(tx, ctx.tenantId, 'members', 'MEM');
-    const [row] = await tx
+    const [created] = await tx
       .insert(members)
       .values({ id: newId(), tenantId: ctx.tenantId, code, ...payload })
       .returning();
-    return row;
+    return created;
   });
+  if (!id && row) await sendNewMemberWelcome(ctx, row);
+  return row;
 }
 
 export async function assignSubscription(ctx: TenantContext, memberId: string, planId: string, startDate: string) {
@@ -386,6 +431,218 @@ export async function assignSubscription(ctx: TenantContext, memberId: string, p
     });
     return { subscriptionId, endDate };
   });
+}
+
+export async function listSubscriptionOptions(ctx: TenantContext) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const plans = await tx
+      .select({
+        id: membershipPlans.id,
+        name: membershipPlans.name,
+        fee: membershipPlans.fee,
+        billingCycle: membershipPlans.billingCycle,
+        status: membershipPlans.status,
+      })
+      .from(membershipPlans)
+      .where(and(eq(membershipPlans.tenantId, ctx.tenantId), eq(membershipPlans.status, 'active')))
+      .orderBy(desc(membershipPlans.createdAt));
+    const paymentMethods = await tx
+      .select({
+        id: namedRegistryTables['payment-methods'].id,
+        name: namedRegistryTables['payment-methods'].name,
+      })
+      .from(namedRegistryTables['payment-methods'])
+      .where(eq(namedRegistryTables['payment-methods'].tenantId, ctx.tenantId));
+    const [settings] = await tx
+      .select({ baseCurrency: tenantSettings.baseCurrency })
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, ctx.tenantId))
+      .limit(1);
+    return {
+      plans,
+      paymentMethods,
+      currency: settings?.baseCurrency ?? 'LKR',
+    };
+  });
+}
+
+export async function renewMemberSubscriptions(
+  ctx: TenantContext,
+  input: { memberIds: string[]; planId: string; paidOn: string; paymentMethodId?: string | null },
+) {
+  const uniqueIds = [...new Set(input.memberIds)];
+  const result = await withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [plan] = await tx
+      .select()
+      .from(membershipPlans)
+      .where(and(eq(membershipPlans.id, input.planId), eq(membershipPlans.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!plan) throw Errors.notFound('Plan not found.');
+    if (plan.status !== 'active') throw Errors.invalidState('Select an active membership plan.');
+    const memberRows = await tx
+      .select()
+      .from(members)
+      .where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, uniqueIds)));
+    if (memberRows.length !== uniqueIds.length) throw Errors.notFound('One or more members were not found.');
+    const endDate = addBillingCycle(input.paidOn, plan.billingCycle as 'monthly' | 'quarterly' | 'annual');
+    const categoryId = await ensureIncomeCategory(tx, ctx.tenantId);
+    const [settings] = await tx
+      .select({
+        legalName: tenantSettings.legalName,
+        email: tenantSettings.email,
+        mobile: tenantSettings.mobile,
+        addressLine1: tenantSettings.addressLine1,
+        city: tenantSettings.city,
+        country: tenantSettings.country,
+        logoData: tenantSettings.logoData,
+        baseCurrency: tenantSettings.baseCurrency,
+        documentTemplates: tenantSettings.documentTemplates,
+      })
+      .from(tenantSettings)
+      .where(eq(tenantSettings.tenantId, ctx.tenantId))
+      .limit(1);
+    const [tenant] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, ctx.tenantId)).limit(1);
+    const clubName = settings?.legalName?.trim() || tenant?.name || 'Your club';
+    let paymentMethodName = '';
+    if (input.paymentMethodId) {
+      const [method] = await tx
+        .select({ name: namedRegistryTables['payment-methods'].name })
+        .from(namedRegistryTables['payment-methods'])
+        .where(
+          and(
+            eq(namedRegistryTables['payment-methods'].id, input.paymentMethodId),
+            eq(namedRegistryTables['payment-methods'].tenantId, ctx.tenantId),
+          ),
+        )
+        .limit(1);
+      paymentMethodName = method?.name ?? '';
+    }
+    const items = [];
+    for (const member of memberRows) {
+      const subscriptionId = newId();
+      await tx.insert(subscriptions).values({
+        id: subscriptionId,
+        tenantId: ctx.tenantId,
+        memberId: member.id,
+        planId: plan.id,
+        startDate: input.paidOn,
+        endDate,
+      });
+      const dueId = newId();
+      await tx.insert(subscriptionDues).values({
+        id: dueId,
+        tenantId: ctx.tenantId,
+        memberId: member.id,
+        subscriptionId,
+        amount: plan.fee,
+        dueDate: input.paidOn,
+        status: 'paid',
+      });
+      const receiptNumber = await nextDocumentNumber(tx, ctx.tenantId, 'income', 'RCP');
+      const incomeId = newId();
+      const source = `${member.firstName} ${member.lastName} (${member.code})`.trim();
+      await tx.insert(income).values({
+        id: incomeId,
+        tenantId: ctx.tenantId,
+        receiptNumber,
+        categoryId,
+        source: `${source} subscription`,
+        memberId: member.id,
+        amount: plan.fee,
+        receivedOn: input.paidOn,
+        paymentMethodId: input.paymentMethodId ?? null,
+        notes: `${plan.name} membership`,
+      });
+      await tx.insert(subscriptionPayments).values({
+        id: newId(),
+        tenantId: ctx.tenantId,
+        memberId: member.id,
+        dueId,
+        amount: plan.fee,
+        paidOn: input.paidOn,
+        paymentMethodId: input.paymentMethodId ?? null,
+        incomeId,
+        notes: `${plan.name} membership`,
+      });
+      items.push({
+        member,
+        receiptNumber,
+        incomeId,
+        subscriptionId,
+        endDate,
+      });
+    }
+    return {
+      plan,
+      paidOn: input.paidOn,
+      endDate,
+      clubName,
+      clubEmail: settings?.email ?? null,
+      clubPhone: settings?.mobile ?? null,
+      clubAddress: [settings?.addressLine1, settings?.city, settings?.country].map((part) => part?.trim()).filter(Boolean).join(', '),
+      logoData: settings?.logoData ?? null,
+      currency: settings?.baseCurrency ?? 'LKR',
+      templates: (settings?.documentTemplates ?? {}) as SavedTemplates,
+      paymentMethodName,
+      items,
+    };
+  });
+
+  const receiptTemplate = resolveTemplate(result.templates, 'receipt');
+  let emailed = 0;
+  for (const item of result.items) {
+    const email = item.member.email?.trim();
+    if (!email || item.member.emailOptIn === false) continue;
+    const partyName = `${item.member.firstName} ${item.member.lastName}`.trim();
+    const receiptPdf = renderDocumentPdf(receiptTemplate, {
+      clubName: result.clubName,
+      clubAddress: result.clubAddress,
+      clubPhone: result.clubPhone ?? '',
+      clubEmail: result.clubEmail ?? '',
+      logoData: result.logoData,
+      currency: result.currency,
+      number: item.receiptNumber,
+      date: result.paidOn,
+      partyLabel: 'Name',
+      partyName,
+      amount: result.plan.fee,
+      method: result.paymentMethodName,
+      purpose: `${result.plan.name} membership`,
+      notes: `Valid until ${result.endDate}`,
+    });
+    const sent = await sendSubscriptionPaymentEmail({
+      to: email,
+      firstName: item.member.firstName,
+      lastName: item.member.lastName,
+      memberCode: item.member.code,
+      clubName: result.clubName,
+      clubEmail: result.clubEmail,
+      clubPhone: result.clubPhone,
+      planName: result.plan.name,
+      amount: result.plan.fee,
+      currency: result.currency,
+      paidOn: result.paidOn,
+      startDate: result.paidOn,
+      endDate: result.endDate,
+      receiptNumber: item.receiptNumber,
+      receiptPdf,
+    });
+    if (sent.sent) emailed += 1;
+  }
+
+  return {
+    processed: result.items.length,
+    emailed,
+    endDate: result.endDate,
+    planName: result.plan.name,
+    items: result.items.map((item) => ({
+      memberId: item.member.id,
+      memberCode: item.member.code,
+      receiptNumber: item.receiptNumber,
+      incomeId: item.incomeId,
+      endDate: item.endDate,
+    })),
+  };
 }
 
 async function ensureIncomeCategory(tx: DbTx, tenantId: string) {

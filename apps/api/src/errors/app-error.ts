@@ -55,6 +55,8 @@ export const Errors = {
   conflict: (message: string) => new AppError({ code: ErrorCode.CONFLICT, message, status: 409 }),
   invalidState: (message: string) =>
     new AppError({ code: ErrorCode.INVALID_STATE_TRANSITION, message, status: 409 }),
+  emailNotVerified: (message = 'Verify your email before signing in.') =>
+    new AppError({ code: ErrorCode.EMAIL_NOT_VERIFIED, message, status: 403 }),
   internal: (message = 'An unexpected error occurred.') =>
     new AppError({ code: ErrorCode.INTERNAL, message, status: 500, expose: false }),
 };

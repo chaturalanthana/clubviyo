@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { loadConfig } from '../config.js';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
-import { tenants } from '../db/schema/tenants.js';
+import { tenantSettings, tenants } from '../db/schema/tenants.js';
+import { Errors } from '../errors/app-error.js';
 
 function formatSenderFrom(displayName: string | undefined, configuredFrom: string): string {
   const match = configuredFrom.match(/<([^>]+)>/);
@@ -51,15 +52,27 @@ export async function sendDocumentEmail(ctx: TenantContext, input: SendDocumentE
     return { ok: true, to: toList.join(', '), mode: 'log' as const };
   }
 
-  const clubName = await withTenantTransaction(ctx.tenantId, async (tx) => {
-    const [tenantRow] = await tx.select({ name: tenants.name }).from(tenants).where(eq(tenants.id, ctx.tenantId)).limit(1);
-    return tenantRow?.name;
+  const club = await withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [row] = await tx
+      .select({
+        name: tenants.name,
+        legalName: tenantSettings.legalName,
+        email: tenantSettings.email,
+      })
+      .from(tenants)
+      .leftJoin(tenantSettings, eq(tenantSettings.tenantId, tenants.id))
+      .where(eq(tenants.id, ctx.tenantId))
+      .limit(1);
+    return row;
   });
+  const clubName = club?.legalName?.trim() || club?.name;
+  const replyTo = club?.email?.trim() || undefined;
   const resend = new Resend(apiKey);
-  await resend.emails.send({
-    from: formatSenderFrom(clubName, config.RESEND_FROM),
+  const { error } = await resend.emails.send({
+    from: formatSenderFrom(clubName ?? '', config.RESEND_FROM),
     to: toList,
     cc: input.cc?.length ? input.cc : undefined,
+    replyTo,
     subject: input.subject,
     text: input.body,
     attachments: list.map((item) => ({
@@ -67,6 +80,9 @@ export async function sendDocumentEmail(ctx: TenantContext, input: SendDocumentE
       content: Buffer.from(item.contentBase64, 'base64'),
     })),
   });
+  if (error) {
+    throw Errors.validation('Could not send the email. Please check the addresses and try again.');
+  }
 
   return { ok: true, to: toList.join(', '), mode: 'sent' as const };
 }

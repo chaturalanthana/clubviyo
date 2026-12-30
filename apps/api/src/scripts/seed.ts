@@ -46,6 +46,7 @@ if (!existingTenant) {
       emailNormalized: normalizeEmail('clubadmin@cluberp.local'),
       passwordHash: await argon2.hash('ClubERP!club1'),
       displayName: 'Club Admin',
+      emailVerifiedAt: new Date(),
     });
     await tx.insert(memberships).values({
       id: newId(),

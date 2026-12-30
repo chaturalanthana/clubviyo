@@ -7,8 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "node init && turbo run dev --parallel",
-    "build": "node init && turbo run build",
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "lint": "eslint .",
     "test": "turbo run test",

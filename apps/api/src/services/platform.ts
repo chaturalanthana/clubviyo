@@ -9,6 +9,7 @@ import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail, slugify } from '../lib/ids.js';
 import { hashRefreshToken, issueRefreshToken, signAccessToken } from '../lib/tokens.js';
+import { issueEmailVerification } from './auth.js';
 import { provisionTenant } from './provision.js';
 
 export async function platformLogin(input: { email: string; password: string; userAgent?: string; ip?: string }) {
@@ -75,7 +76,7 @@ export async function createPlatformTenant(input: {
   email: string;
   password: string;
 }) {
-  return withTransaction(async (tx) => {
+  const created = await withTransaction(async (tx) => {
     const tenantId = newId();
     const slugBase = slugify(input.tenantName) || 'club';
     await tx.insert(tenants).values({ id: tenantId, name: input.tenantName, slug: `${slugBase}-${tenantId.slice(0, 8)}` });
@@ -90,6 +91,7 @@ export async function createPlatformTenant(input: {
         emailNormalized,
         passwordHash: await argon2.hash(input.password),
         displayName: input.displayName,
+        emailVerifiedAt: null,
       });
     }
     await tx.insert(memberships).values({
@@ -98,7 +100,51 @@ export async function createPlatformTenant(input: {
       userId,
       roleId: roles.admin,
     });
-    return { id: tenantId, name: input.tenantName };
+    return { id: tenantId, name: input.tenantName, userId, needsVerification: !existing };
+  });
+  if (created.needsVerification) {
+    await issueEmailVerification(created.userId);
+  }
+  return { id: created.id, name: created.name };
+}
+
+export async function signupTenant(input: {
+  tenantName: string;
+  displayName: string;
+  email: string;
+  password: string;
+}) {
+  return withTransaction(async (tx) => {
+    const emailNormalized = normalizeEmail(input.email);
+    const [existing] = await tx.select().from(users).where(eq(users.emailNormalized, emailNormalized)).limit(1);
+    if (existing) {
+      throw Errors.conflict('An account with this email already exists. Sign in instead.');
+    }
+    const tenantId = newId();
+    const slugBase = slugify(input.tenantName) || 'club';
+    await tx.insert(tenants).values({ id: tenantId, name: input.tenantName, slug: `${slugBase}-${tenantId.slice(0, 8)}` });
+    const roles = await provisionTenant(tx, tenantId, input.tenantName);
+    const userId = newId();
+    await tx.insert(users).values({
+      id: userId,
+      email: input.email,
+      emailNormalized,
+      passwordHash: await argon2.hash(input.password),
+      displayName: input.displayName,
+      emailVerifiedAt: null,
+    });
+    await tx.insert(memberships).values({
+      id: newId(),
+      tenantId,
+      userId,
+      roleId: roles.admin,
+    });
+    return { id: tenantId, name: input.tenantName, userId, email: input.email };
+  }).catch((error: unknown) => {
+    if (error && typeof error === 'object' && 'code' in error && error.code === '23505') {
+      throw Errors.conflict('An account with this email already exists. Sign in instead.');
+    }
+    throw error;
   });
 }
 

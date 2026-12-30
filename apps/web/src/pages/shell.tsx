@@ -146,7 +146,6 @@ function buildModules(sportLabel: string): NavModule[] {
           { to: '/config/club', label: 'Club settings', permission: 'config.view', icon: icons.building },
           { to: '/config/document-designer', label: 'Document designer', permission: 'config.view', icon: icons.file },
           { to: '/config/seasons', label: 'Seasons', permission: 'config.view', icon: icons.calendar },
-          { to: '/config/providers', label: 'Notification providers', permission: 'config.view', icon: icons.settings },
         ],
       },
     ],
