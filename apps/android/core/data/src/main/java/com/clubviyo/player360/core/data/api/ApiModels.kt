@@ -373,6 +373,8 @@ data class UpcomingFixtureDto(
     val kickoffAt: String,
     val homeAway: String = "home",
     val status: String = "scheduled",
+    val opponentId: String? = null,
+    val opponentName: String? = null,
 )
 
 @Serializable

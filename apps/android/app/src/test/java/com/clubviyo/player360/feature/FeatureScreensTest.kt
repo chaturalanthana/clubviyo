@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,6 +52,38 @@ class FeatureScreensTest {
         jerseyNumber = "10",
         status = "active",
     )
+    private val squadPlayers = listOf(
+        "Nimal" to "Perera",
+        "Kasun" to "Silva",
+        "Dinesh" to "Fernando",
+        "Tharindu" to "Jayasuriya",
+        "Sahan" to "Wijesinghe",
+        "Lahiru" to "Bandara",
+        "Isuru" to "Gunasekara",
+        "Chamara" to "Rathnayake",
+        "Nuwan" to "Kulasekara",
+        "Mahela" to "Jayawardene",
+        "Kumar" to "Sangakkara",
+        "Angelo" to "Mathews",
+        "Thisara" to "Perera",
+        "Lasith" to "Malinga",
+        "Rangana" to "Herath",
+        "Suranga" to "Lakmal",
+        "Dhananjaya" to "de Silva",
+        "Kusal" to "Mendis",
+        "Pathum" to "Nissanka",
+        "Charith" to "Asalanka",
+    ).mapIndexed { index, (first, last) ->
+        PlayerSyncDto(
+            id = "player-${index + 1}",
+            code = "PLY-%04d".format(index + 1),
+            firstName = first,
+            lastName = last,
+            squadId = squad.id,
+            jerseyNumber = (index + 1).toString(),
+            status = "active",
+        )
+    }
 
     @Test
     fun dashboardShowsServerKpisAndUnconfirmedPendingMarks() {
@@ -70,9 +103,17 @@ class FeatureScreensTest {
                             attendanceRate = 81,
                             averageAssessmentScore = 7.4,
                             assessmentCount = 12,
-                            upcomingFixtures = listOf(UpcomingFixtureDto("fx-1", "2026-12-31T10:00:00.000Z")),
+                            upcomingFixtures = listOf(
+                                UpcomingFixtureDto(
+                                    id = "fx-1",
+                                    kickoffAt = "2026-12-31T10:00:00.000Z",
+                                    homeAway = "home",
+                                    opponentName = "Kandy SC",
+                                ),
+                            ),
                         ),
                         pendingMarks = 2,
+                        timeZone = "Asia/Colombo",
                     ),
                     onSelectSquad = {},
                     onRefresh = {},
@@ -81,15 +122,57 @@ class FeatureScreensTest {
         }
         compose.onNodeWithTag("dashboard-screen").assertIsDisplayed()
         compose.onNodeWithText("81%").assertIsDisplayed()
+        compose.onNodeWithText("Home vs Kandy SC").assertIsDisplayed()
+        compose.onNodeWithText("Thu 31 Dec 2026, 3:30 pm").assertIsDisplayed()
         compose.onNodeWithTag("dashboard-unconfirmed").assertIsDisplayed()
         saveScreenshot("dashboard")
     }
 
     @Test
+    fun dashboardUsesNavySurfacesInDarkTheme() {
+        compose.setContent {
+            Player360Theme(darkTheme = true) {
+                DashboardScreen(
+                    state = DashboardUiState(
+                        loading = false,
+                        squads = listOf(squad),
+                        selectedSquadId = squad.id,
+                        dashboard = CoachingDashboardResponse(
+                            squadId = squad.id,
+                            squadName = squad.name,
+                            playerCount = 22,
+                            availableCount = 18,
+                            unavailableCount = 4,
+                            attendanceRate = 81,
+                            averageAssessmentScore = 7.4,
+                            assessmentCount = 12,
+                            upcomingFixtures = listOf(
+                                UpcomingFixtureDto(
+                                    id = "fx-1",
+                                    kickoffAt = "2026-12-31T10:00:00.000Z",
+                                    homeAway = "home",
+                                    opponentName = "Kandy SC",
+                                ),
+                            ),
+                        ),
+                        pendingMarks = 2,
+                        timeZone = "Asia/Colombo",
+                    ),
+                    onSelectSquad = {},
+                    onRefresh = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Home vs Kandy SC").assertIsDisplayed()
+        saveScreenshot("dashboard-dark")
+    }
+
+    @Test
     fun registrySearchFiltersCachedPlayers() {
+        var openedPlayer: String? = null
         compose.setContent {
             var query by remember { mutableStateOf("") }
-            val visible = listOf(player).filter {
+            val visible = squadPlayers.filter {
                 query.isBlank() || "${it.firstName} ${it.lastName}".contains(query, ignoreCase = true)
             }
             Player360Theme {
@@ -105,12 +188,17 @@ class FeatureScreensTest {
                     onSquad = {},
                     onStatus = {},
                     onPosition = {},
+                    onOpenPlayer = { openedPlayer = it },
                 )
             }
         }
+        compose.onNodeWithText("Nimal Perera").assertIsDisplayed()
+        compose.onNodeWithText("Kasun Silva").assertIsDisplayed()
+        saveScreenshot("registry")
+        compose.onNodeWithTag("registry-player-player-1").performClick()
+        assertEquals("player-1", openedPlayer)
         compose.onNodeWithTag("registry-search").performTextInput("Nimal")
         compose.onNodeWithText("Nimal Perera").assertIsDisplayed()
-        saveScreenshot("registry")
     }
 
     @Test
@@ -121,29 +209,58 @@ class FeatureScreensTest {
                 AttendanceMarkScreen(
                     state = AttendanceUiState(
                         loading = false,
-                        session = TrainingSessionSyncDto("session-1", squad.id, startsAt = "2026-12-30T08:00:00.000Z"),
-                        rows = listOf(
-                            AttendanceRow(player, status = "present", remarks = "On time", pending = true, conflictJson = null, recordedBy = null),
+                        session = TrainingSessionSyncDto(
+                            "session-1",
+                            squad.id,
+                            startsAt = "2026-12-30T08:00:00.000Z",
+                            notes = "Skills",
                         ),
+                        rows = squadPlayers.mapIndexed { index, item ->
+                            val status = when (index % 5) {
+                                0 -> "present"
+                                1 -> "absent"
+                                2 -> "excused"
+                                3 -> "late"
+                                else -> null
+                            }
+                            AttendanceRow(
+                                player = item,
+                                status = status,
+                                remarks = if (index == 0) "On time" else null,
+                                pending = index == 0,
+                                conflictJson = null,
+                                recordedBy = null,
+                            )
+                        },
                         statuses = listOf(
                             OptionItemDto("present", "present", "Present"),
                             OptionItemDto("absent", "absent", "Absent"),
                             OptionItemDto("excused", "excused", "Excused"),
+                            OptionItemDto("late", "late", "Late"),
                         ),
                         canEdit = true,
                         pendingCount = UnconfirmedCount(0, 1),
+                        timeZone = "Asia/Colombo",
+                        focusedPlayerId = player.id,
                     ),
                     sessionId = "session-1",
                     onToggle = {},
+                    onFocus = {},
                     onMark = { _, status, _ -> marked = status },
                     onMarkSelected = { _, _ -> },
                 )
             }
         }
-        compose.onNodeWithText("Absent").performClick()
+        compose.onNodeWithText("Skills").assertIsDisplayed()
+        compose.onNodeWithTag("attendance-bulk").assertIsDisplayed()
+        compose.onNodeWithText("Kasun Silva").assertIsDisplayed()
+        compose.onNodeWithTag("status-player-4", useUnmergedTree = true).assertTextEquals("Late")
+        compose.onNodeWithTag("mark-player-1-late").performClick()
         compose.onNodeWithTag("attendance-count").assertIsDisplayed()
-        compose.onNodeWithText("present · pending").assertIsDisplayed()
-        assertEquals("absent", marked)
+        compose.onNodeWithText("Present · pending · On time").assertIsDisplayed()
+        compose.onNodeWithText("Remarks for Nimal Perera").assertIsDisplayed()
+        compose.onNodeWithText("Wed 30 Dec 2026, 1:30 pm").assertIsDisplayed()
+        assertEquals("late", marked)
         saveScreenshot("attendance-mark")
     }
 
@@ -165,12 +282,18 @@ class FeatureScreensTest {
                             clientTransactionId = "tx-1",
                         ),
                     ),
+                    statuses = listOf(
+                        OptionItemDto("present", "present", "Present"),
+                        OptionItemDto("absent", "absent", "Absent"),
+                    ),
                     onKeepServer = { _, _ -> },
                     onKeepLocal = {},
                 )
             }
         }
         compose.onNodeWithTag("attendance-conflict-screen").assertIsDisplayed()
+        compose.onNodeWithText("Your mark: Present").assertIsDisplayed()
+        compose.onNodeWithText("Server mark: Absent").assertIsDisplayed()
         compose.onNodeWithText("Keep server").assertIsDisplayed()
         compose.onNodeWithText("Keep mine").assertIsDisplayed()
         saveScreenshot("attendance-conflict")
@@ -189,6 +312,7 @@ class FeatureScreensTest {
                         sessions = listOf(
                             TrainingSessionSyncDto("session-1", squad.id, startsAt = "2026-12-30T08:00:00.000Z", notes = "Skills"),
                         ),
+                        timeZone = "Asia/Colombo",
                     ),
                     onSelectSquad = {},
                     onOpenSession = { opened = it },
@@ -198,12 +322,15 @@ class FeatureScreensTest {
         }
         compose.onNodeWithTag("session-session-1").performClick()
         assertEquals("session-1", opened)
+        compose.onNodeWithText("Skills").assertIsDisplayed()
+        compose.onNodeWithText("Wed 30 Dec 2026, 1:30 pm").assertIsDisplayed()
         saveScreenshot("attendance-sessions")
     }
 
     private fun saveScreenshot(name: String) {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         val dirs = listOf(
+            File("/cursor/stores/bc-603e4285-1357-483c-b2ba-f4dbd1b56cb5/media/player360-polish"),
             File("/cursor/stores/bc-603e4285-1357-483c-b2ba-f4dbd1b56cb5/media/attendance-dashboard-registry"),
             File("build/screenshots"),
         )

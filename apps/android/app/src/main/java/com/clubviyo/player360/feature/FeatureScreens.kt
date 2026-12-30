@@ -16,12 +16,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,12 +44,15 @@ import com.clubviyo.player360.core.data.api.OptionItemDto
 import com.clubviyo.player360.core.data.api.PlayerSyncDto
 import com.clubviyo.player360.core.data.api.SquadSummaryDto
 import com.clubviyo.player360.core.data.api.TrainingSessionSyncDto
+import com.clubviyo.player360.core.data.api.UpcomingFixtureDto
 import com.clubviyo.player360.core.data.feature.AttendanceConflict
 import com.clubviyo.player360.core.data.feature.AttendanceRow
 import com.clubviyo.player360.core.data.feature.UnconfirmedCount
+import com.clubviyo.player360.core.designsystem.component.Player360Card
 import com.clubviyo.player360.core.designsystem.theme.Lime500
-import com.clubviyo.player360.core.designsystem.theme.Navy900
+import com.clubviyo.player360.core.designsystem.theme.Navy950
 import com.clubviyo.player360.core.designsystem.theme.Warning
+import com.clubviyo.player360.core.designsystem.time.ClubDateTimes
 
 @Composable
 fun DashboardRoute(viewModel: DashboardViewModel = hiltViewModel()) {
@@ -97,6 +102,7 @@ fun AttendanceSessionRoute(
         state = state,
         sessionId = sessionId,
         onToggle = viewModel::togglePlayer,
+        onFocus = viewModel::focusPlayer,
         onMark = { playerId, status, remarks -> viewModel.mark(sessionId, playerId, status, remarks) },
         onMarkSelected = { status, remarks -> viewModel.markSelected(sessionId, status, remarks) },
     )
@@ -107,6 +113,7 @@ fun AttendanceConflictRoute(viewModel: AttendanceViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     AttendanceConflictScreen(
         conflicts = state.conflicts,
+        statuses = state.statuses,
         onKeepServer = viewModel::keepServer,
         onKeepLocal = viewModel::keepLocal,
     )
@@ -119,15 +126,15 @@ fun DashboardScreen(
     onSelectSquad: (String) -> Unit,
     onRefresh: () -> Unit,
 ) {
+    Surface(Modifier.fillMaxSize().testTag("dashboard-screen"), color = MaterialTheme.colorScheme.background) {
     Column(
-        Modifier.fillMaxSize().padding(16.dp).testTag("dashboard-screen"),
+        Modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Coach dashboard", style = MaterialTheme.typography.headlineMedium)
         if (state.blockedReason != null && state.dashboard == null) {
             Text(state.blockedReason, modifier = Modifier.testTag("dashboard-blocked"))
-            return
-        }
+        } else {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             state.squads.forEach { squad ->
                 FilterChip(
@@ -139,18 +146,7 @@ fun DashboardScreen(
         }
         val dashboard = state.dashboard
         if (dashboard != null) {
-            KpiCard("Players", dashboard.playerCount.toString(), confirmed = true)
-            KpiCard("Available", dashboard.availableCount.toString(), confirmed = true)
-            KpiCard("Unavailable", dashboard.unavailableCount.toString(), confirmed = true)
-            KpiCard(
-                "Attendance rate",
-                "${dashboard.attendanceRate}%",
-                confirmed = state.pendingMarks == 0,
-            )
-            KpiCard("Average assessment", dashboard.averageAssessmentScore.toString(), confirmed = true)
-            if (state.canViewMedical && dashboard.injuredCount != null) {
-                KpiCard("Open injuries", dashboard.injuredCount.toString(), confirmed = true)
-            }
+            KpiGrid(dashboard, state.canViewMedical)
             if (state.pendingMarks > 0) {
                 Text(
                     "Unconfirmed: ${state.pendingMarks} local attendance mark(s) not yet on the server.",
@@ -159,21 +155,65 @@ fun DashboardScreen(
                 )
             }
             Text("Upcoming fixtures", style = MaterialTheme.typography.titleMedium)
+            if (dashboard.upcomingFixtures.isEmpty()) {
+                Text("No upcoming fixtures.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             dashboard.upcomingFixtures.forEach { fixture ->
-                Text("${fixture.kickoffAt} · ${fixture.homeAway}")
+                FixtureRow(fixture, state.timeZone)
             }
         }
         TextButton(onClick = onRefresh) { Text("Refresh") }
+        }
+    }
     }
 }
 
 @Composable
-private fun KpiCard(label: String, value: String, confirmed: Boolean) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
+private fun KpiGrid(dashboard: CoachingDashboardResponse, canViewMedical: Boolean) {
+    val tiles = buildList {
+        add("Players" to dashboard.playerCount.toString())
+        add("Available" to dashboard.availableCount.toString())
+        add("Unavailable" to dashboard.unavailableCount.toString())
+        add("Attendance" to "${dashboard.attendanceRate}%")
+        add("Assessment" to dashboard.averageAssessmentScore.toString())
+        if (canViewMedical && dashboard.injuredCount != null) {
+            add("Injuries" to dashboard.injuredCount.toString())
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("dashboard-kpis")) {
+        tiles.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                pair.forEach { (label, value) ->
+                    KpiTile(label, value, Modifier.weight(1f))
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiTile(label: String, value: String, modifier: Modifier = Modifier) {
+    Player360Card(modifier) {
+        Column(Modifier.padding(12.dp)) {
             Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = MaterialTheme.typography.headlineSmall, color = Navy900)
-            if (!confirmed) Text("Unconfirmed", color = Warning)
+            Text(value, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
+@Composable
+private fun FixtureRow(fixture: UpcomingFixtureDto, timeZone: String) {
+    val opponent = fixture.opponentName?.takeIf { it.isNotBlank() } ?: "Opponent TBC"
+    val venue = if (fixture.homeAway.equals("away", ignoreCase = true)) "Away" else "Home"
+    Player360Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("$venue vs $opponent", style = MaterialTheme.typography.titleMedium)
+            Text(
+                ClubDateTimes.dateTime(fixture.kickoffAt, timeZone),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -188,12 +228,12 @@ fun RegistryScreen(
     onPosition: (String?) -> Unit,
     onOpenPlayer: (String) -> Unit = {},
 ) {
-    Column(Modifier.fillMaxSize().padding(16.dp).testTag("registry-screen")) {
+    Surface(Modifier.fillMaxSize().testTag("registry-screen"), color = MaterialTheme.colorScheme.background) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Player registry", style = MaterialTheme.typography.headlineMedium)
         if (state.blockedReason != null) {
             Text(state.blockedReason, modifier = Modifier.testTag("registry-blocked"))
-            return
-        }
+        } else {
         OutlinedTextField(
             value = state.query,
             onValueChange = onQuery,
@@ -209,8 +249,8 @@ fun RegistryScreen(
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = state.status == null, onClick = { onStatus(null) }, label = { Text("Any status") })
-            listOf("active", "inactive").forEach { status ->
-                FilterChip(selected = state.status == status, onClick = { onStatus(status) }, label = { Text(status) })
+            listOf("active" to "Active", "inactive" to "Inactive").forEach { (code, label) ->
+                FilterChip(selected = state.status == code, onClick = { onStatus(code) }, label = { Text(label) })
             }
         }
         if (state.positions.isNotEmpty()) {
@@ -221,29 +261,36 @@ fun RegistryScreen(
                 }
             }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("registry-list")) {
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("registry-list")) {
             items(state.players, key = { it.id }) { player ->
                 PlayerRow(player, state.positions[player.positionId], state.photoUrl(player.id), onOpenPlayer)
             }
         }
+        }
+    }
     }
 }
 
 @Composable
 private fun PlayerRow(player: PlayerSyncDto, position: String?, photoUrl: String, onOpenPlayer: (String) -> Unit) {
-    Card(Modifier.fillMaxWidth().clickable { onOpenPlayer(player.id) }.testTag("registry-player-${player.id}")) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Player360Card(Modifier.fillMaxWidth().clickable { onOpenPlayer(player.id) }.testTag("registry-player-${player.id}")) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
                 model = photoUrl,
                 contentDescription = "${player.firstName} ${player.lastName}",
-                modifier = Modifier.size(48.dp).clip(CircleShape).background(Lime500),
+                modifier = Modifier.size(40.dp).clip(CircleShape).background(Lime500),
             )
             Column(Modifier.padding(start = 12.dp)) {
                 Text("${player.firstName} ${player.lastName}", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    listOfNotNull(player.code, player.jerseyNumber?.let { "#$it" }, position, player.status)
-                        .joinToString(" · "),
+                    listOfNotNull(
+                        player.code,
+                        player.jerseyNumber?.let { "#$it" },
+                        position,
+                        playerStatusLabel(player.status),
+                    ).joinToString(" · "),
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -258,7 +305,8 @@ fun AttendanceSessionListScreen(
     onOpenSession: (String) -> Unit,
     onOpenConflicts: () -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().padding(16.dp).testTag("attendance-list-screen")) {
+    Surface(Modifier.fillMaxSize().testTag("attendance-list-screen"), color = MaterialTheme.colorScheme.background) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Attendance", style = MaterialTheme.typography.headlineMedium)
         if (state.blockedReason != null && state.sessions.isEmpty()) {
             Text(state.blockedReason)
@@ -279,14 +327,21 @@ fun AttendanceSessionListScreen(
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.sessions, key = { it.id }) { session ->
-                Card(Modifier.fillMaxWidth().clickable { onOpenSession(session.id) }.testTag("session-${session.id}")) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(session.startsAt, style = MaterialTheme.typography.titleMedium)
-                        Text(session.notes ?: "Training session")
+                Player360Card(
+                    Modifier.fillMaxWidth().clickable { onOpenSession(session.id) }.testTag("session-${session.id}"),
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(sessionTitle(session), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            ClubDateTimes.dateTime(session.startsAt, state.timeZone),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -296,41 +351,97 @@ fun AttendanceMarkScreen(
     state: AttendanceUiState,
     sessionId: String,
     onToggle: (String) -> Unit,
+    onFocus: (String) -> Unit,
     onMark: (String, String, String?) -> Unit,
     onMarkSelected: (String, String?) -> Unit,
 ) {
-    var remarks by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(16.dp).testTag("attendance-mark-screen")) {
-        Text(state.session?.startsAt ?: "Session", style = MaterialTheme.typography.headlineMedium)
+    var remarksByPlayer by remember { mutableStateOf(mapOf<String, String>()) }
+    val focusedId = state.focusedPlayerId ?: state.selectedPlayerIds.singleOrNull()
+    val focusedName = state.rows.firstOrNull { it.player.id == focusedId }?.let {
+        "${it.player.firstName} ${it.player.lastName}"
+    }
+    val remarks = focusedId?.let { remarksByPlayer[it] }.orEmpty()
+    Surface(Modifier.fillMaxSize().testTag("attendance-mark-screen"), color = MaterialTheme.colorScheme.background) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Text(sessionTitle(state.session), style = MaterialTheme.typography.headlineMedium)
+        Text(
+            ClubDateTimes.dateTime(state.session?.startsAt, state.timeZone),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         CountLine(state.pendingCount)
         OutlinedTextField(
             value = remarks,
-            onValueChange = { remarks = it },
-            label = { Text("Remarks for the next mark") },
-            modifier = Modifier.fillMaxWidth().testTag("attendance-remarks"),
+            onValueChange = { value ->
+                val id = focusedId ?: return@OutlinedTextField
+                remarksByPlayer = remarksByPlayer + (id to value)
+            },
+            enabled = focusedId != null,
+            singleLine = true,
+            label = {
+                Text(
+                    when {
+                        focusedName != null -> "Remarks for $focusedName"
+                        state.selectedPlayerIds.size > 1 -> "Select one player to edit remarks"
+                        else -> "Select a player to add remarks"
+                    },
+                )
+            },
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).testTag("attendance-remarks"),
         )
-        if (state.canEdit && state.selectedPlayerIds.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (state.canEdit) {
+            Text(
+                if (state.selectedPlayerIds.isEmpty()) {
+                    "Select players, then mark them together."
+                } else {
+                    "${state.selectedPlayerIds.size} selected"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 8.dp).testTag("attendance-bulk-label"),
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("attendance-bulk")) {
                 state.statuses.forEach { status ->
-                    AssistChip(
-                        onClick = { onMarkSelected(status.code, remarks.ifBlank { null }) },
-                        label = { Text("Mark selected ${status.label}") },
-                    )
+                    Button(
+                        onClick = {
+                            val shared = remarks.takeIf { state.selectedPlayerIds.size == 1 && it.isNotBlank() }
+                            onMarkSelected(status.code, shared)
+                        },
+                        enabled = state.selectedPlayerIds.isNotEmpty(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Lime500,
+                            contentColor = Navy950,
+                        ),
+                    ) {
+                        Text("Mark ${status.label}")
+                    }
                 }
             }
         }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
+        LazyColumn(
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.weight(1f).padding(top = 8.dp),
+        ) {
             items(state.rows, key = { it.player.id }) { row ->
-                AttendancePlayerCard(
+                AttendancePlayerRow(
                     row = row,
                     statuses = state.statuses,
                     selected = row.player.id in state.selectedPlayerIds,
+                    focused = row.player.id == focusedId,
                     canEdit = state.canEdit,
-                    onToggle = { onToggle(row.player.id) },
-                    onMark = { status -> onMark(row.player.id, status, remarks.ifBlank { row.remarks }) },
+                    onToggle = {
+                        onToggle(row.player.id)
+                        onFocus(row.player.id)
+                    },
+                    onFocus = { onFocus(row.player.id) },
+                    onMark = { status ->
+                        onFocus(row.player.id)
+                        val note = remarksByPlayer[row.player.id]?.ifBlank { null } ?: row.remarks
+                        onMark(row.player.id, status, note)
+                    },
                 )
             }
         }
+    }
     }
 }
 
@@ -346,34 +457,58 @@ private fun CountLine(count: UnconfirmedCount) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AttendancePlayerCard(
+private fun AttendancePlayerRow(
     row: AttendanceRow,
     statuses: List<OptionItemDto>,
     selected: Boolean,
+    focused: Boolean,
     canEdit: Boolean,
     onToggle: () -> Unit,
+    onFocus: () -> Unit,
     onMark: (String) -> Unit,
 ) {
-    Card(Modifier.fillMaxWidth().testTag("player-${row.player.id}")) {
-        Column(Modifier.padding(12.dp)) {
+    Player360Card(
+        Modifier.fillMaxWidth().clickable(onClick = onFocus).testTag("player-${row.player.id}"),
+        containerColor = if (focused) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+    ) {
+        Column(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(checked = selected, onCheckedChange = { onToggle() })
-                Column {
-                    Text("${row.player.firstName} ${row.player.lastName}", style = MaterialTheme.typography.titleMedium)
-                    val status = row.status ?: "Not marked"
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        "${row.player.firstName} ${row.player.lastName}",
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    val status = statusLabel(row.status, statuses)
                     val pending = if (row.pending) " · pending" else ""
-                    Text("$status$pending", modifier = Modifier.testTag("status-${row.player.id}"))
-                    val remarksText = row.remarks
-                    if (!remarksText.isNullOrBlank()) Text(remarksText)
+                    val remarksText = row.remarks?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+                    Text(
+                        "$status$pending$remarksText",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("status-${row.player.id}"),
+                    )
                 }
             }
-            if (canEdit) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (canEdit && focused) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(start = 48.dp, bottom = 6.dp),
+                ) {
                     statuses.forEach { status ->
                         FilterChip(
                             selected = row.status == status.code,
                             onClick = { onMark(status.code) },
                             label = { Text(status.label) },
+                            modifier = Modifier.testTag("mark-${row.player.id}-${status.code}"),
                         )
                     }
                 }
@@ -385,20 +520,22 @@ private fun AttendancePlayerCard(
 @Composable
 fun AttendanceConflictScreen(
     conflicts: List<AttendanceConflict>,
+    statuses: List<OptionItemDto> = emptyList(),
     onKeepServer: (String, String) -> Unit,
     onKeepLocal: (AttendanceConflict) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().padding(16.dp).testTag("attendance-conflict-screen")) {
+    Surface(Modifier.fillMaxSize().testTag("attendance-conflict-screen"), color = MaterialTheme.colorScheme.background) {
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Attendance conflicts", style = MaterialTheme.typography.headlineMedium)
         Text("Another coach recorded the same player. Choose which mark to keep.")
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             items(conflicts, key = { it.clientTransactionId }) { conflict ->
-                Card(Modifier.fillMaxWidth()) {
+                Player360Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(conflict.playerName, style = MaterialTheme.typography.titleMedium)
                         Text(conflict.reason)
-                        Text("Your mark: ${conflict.localStatus}${conflict.localRemarks?.let { " · $it" }.orEmpty()}")
-                        Text("Server mark: ${conflict.serverStatus ?: "unknown"}${conflict.serverRemarks?.let { " · $it" }.orEmpty()}")
+                        Text("Your mark: ${statusLabel(conflict.localStatus, statuses)}${conflict.localRemarks?.let { " · $it" }.orEmpty()}")
+                        Text("Server mark: ${statusLabel(conflict.serverStatus, statuses)}${conflict.serverRemarks?.let { " · $it" }.orEmpty()}")
                         Row {
                             TextButton(onClick = { onKeepServer(conflict.sessionId, conflict.playerId) }) {
                                 Text("Keep server")
@@ -412,7 +549,20 @@ fun AttendanceConflictScreen(
             }
         }
     }
+    }
 }
 
-@Suppress("unused")
-private val unusedSquad: SquadSummaryDto? = null
+private fun sessionTitle(session: TrainingSessionSyncDto?): String =
+    session?.notes?.takeIf { it.isNotBlank() } ?: "Training session"
+
+private fun statusLabel(code: String?, statuses: List<OptionItemDto>): String {
+    if (code.isNullOrBlank()) return "Not marked"
+    return statuses.firstOrNull { it.code == code }?.label
+        ?: code.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+}
+
+private fun playerStatusLabel(status: String): String = when (status.lowercase()) {
+    "active" -> "Active"
+    "inactive" -> "Inactive"
+    else -> status.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+}

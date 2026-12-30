@@ -88,12 +88,33 @@ class DashboardRepository @Inject constructor(
         val response = runCatching { api.coachingDashboard(squadId) }.getOrNull()
         val body = response?.body()
         if (response?.isSuccessful == true && body != null) {
+            val enriched = body.copy(upcomingFixtures = enrichFixtures(squadId, body.upcomingFixtures))
             databaseProvider.currentOrNull()?.dashboardCacheDao()?.put(
-                CachedDashboardEntity(squadId, json.encodeToString(body), System.currentTimeMillis()),
+                CachedDashboardEntity(squadId, json.encodeToString(enriched), System.currentTimeMillis()),
             )
-            return body
+            return enriched
         }
         return observeCached(squadId)
+    }
+
+    private suspend fun enrichFixtures(
+        squadId: String,
+        fixtures: List<com.clubviyo.player360.core.data.api.UpcomingFixtureDto>,
+    ): List<com.clubviyo.player360.core.data.api.UpcomingFixtureDto> {
+        val fixtureRows = runCatching { api.fixtures() }.getOrNull()?.body()?.items.orEmpty()
+            .filter { it.squadId == null || it.squadId == squadId }
+            .associateBy { it.id }
+        val opponents = runCatching { api.oppositionTeams() }.getOrNull()?.body()?.items.orEmpty()
+            .associate { it.id to it.name }
+        return fixtures.map { fixture ->
+            val row = fixtureRows[fixture.id]
+            val opponentId = fixture.opponentId ?: row?.opponentId
+            fixture.copy(
+                opponentId = opponentId,
+                opponentName = fixture.opponentName ?: opponentId?.let { opponents[it] },
+                homeAway = row?.homeAway ?: fixture.homeAway,
+            )
+        }
     }
 
     private suspend fun observeCached(squadId: String): CoachingDashboardResponse? {

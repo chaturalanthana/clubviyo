@@ -46,6 +46,9 @@ interface Player360Api {
     @GET("v1/fixtures")
     suspend fun fixtures(): Response<FixtureListResponse>
 
+    @GET("v1/opposition-teams")
+    suspend fun oppositionTeams(): Response<ListResponse<NamedRecordDto>>
+
     @GET("v1/fixtures/{id}/squad")
     suspend fun matchSquad(@Path("id") fixtureId: String): Response<MatchSquadResponse>
 
