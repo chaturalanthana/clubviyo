@@ -48,7 +48,7 @@ Seed is idempotent for the Colombo Rugby Club tenant. It creates:
 | Player | Nimal Perera, jersey 10 (`PLY-0001`) |
 | Sport | Rugby (`rugby`) |
 | Units | `cm`, `kg`, `s`, `pts` |
-| Option sets | `attendance_status` (`present`, `absent`, `excused`), `availability_status` (`available`, `unavailable`, `injured`), `injury_status` (`open`, `cleared`), `rating_5` |
+| Option sets | `attendance_status` (`present` counts as attended; `absent` and `excused` do not), `availability_status` (`available`, `unavailable`, `injured`), `injury_status` (`open`, `cleared`), `rating_5` |
 | Parameters | `sprint_10m`, `coach_rating`, `try` |
 | Templates | `rapid_assess` (assessment), `match_events` (match) |
 | Opposition | Visitors |
@@ -119,6 +119,20 @@ The ERP can sign in and use the rugby screens, users, staff login link, squad sc
 
 To set up a new sport, use those configuration screens in this order: sport, units, option sets, parameters linked to the sport, templates linked to the sport, then targets if needed. Then set the Sport on the squad form and sync the phone. A cricket sport, match template, squad, player, fixture and match squad were created this way using only the ERP. `GET /v1/me/context` returned the squad with the cricket `sportId`, and `GET /v1/sync/config` returned the cricket match template with the same `sportId`.
 
+### Attendance statuses
+
+Open Option sets, then `attendance_status`. Each status has a "Counts as attended" switch. It sets `countsTowardAttendance`, which the dashboards, the attendance report and the phone's session count all use.
+
+| Status | Default |
+| --- | --- |
+| `present`, `late` | Counts |
+| `absent`, `excused` and any other code | Does not count |
+
+- A new club gets `present`, `absent` and `excused`. `late` is not created automatically. Add an item with the code `late` and it counts unless you turn it off.
+- Migration `0006_attendance_counts.sql` turns the setting on for existing `present` and `late` items. It does not add a status to any club.
+- Rates are calculated when they are read, so a change also applies to marks already recorded. Phones use the new value after their next sync.
+- A deactivated status keeps its setting, so old marks keep counting the same way.
+
 ## 5. Android
 
 Install command-line tools, then:
@@ -173,5 +187,5 @@ Neither is in this repository. This docs pass did not create a signing key.
 ## What this setup does not cover
 
 - On-device or emulator login, app kill, reboot, SQLCipher inspection and real performance. Device tests are being run separately.
-- Acceptance scenarios A, B, C, E, G and I, which are not defined yet.
+- The device parts of the [acceptance scenarios](known-limitations.md#acceptance-scenarios).
 - Release signing and a production API host.

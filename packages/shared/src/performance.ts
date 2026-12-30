@@ -78,8 +78,18 @@ export const optionItemInputSchema = z
     label: nameSchema,
     sortOrder: sortOrderSchema.optional(),
     status: recordStatusSchema.optional(),
+    countsTowardAttendance: z.boolean().optional(),
   })
   .strict();
+
+export const ATTENDANCE_STATUS_SET = 'attendance_status';
+
+const COUNTED_BY_DEFAULT = new Set(['present', 'late']);
+
+/** Used when an attendance status has no stored setting. Clubs override it per status. */
+export function defaultCountsTowardAttendance(code: string): boolean {
+  return COUNTED_BY_DEFAULT.has(code.toLowerCase());
+}
 
 export const createOptionSetSchema = z
   .object({

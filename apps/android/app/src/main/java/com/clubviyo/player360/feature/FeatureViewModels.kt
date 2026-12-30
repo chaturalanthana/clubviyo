@@ -8,6 +8,7 @@ import com.clubviyo.player360.core.data.api.PlayerSyncDto
 import com.clubviyo.player360.core.data.api.SquadSummaryDto
 import com.clubviyo.player360.core.data.api.TrainingSessionSyncDto
 import com.clubviyo.player360.core.data.feature.AttendanceConflict
+import com.clubviyo.player360.core.data.feature.AttendanceCounts
 import com.clubviyo.player360.core.data.feature.AttendanceRepository
 import com.clubviyo.player360.core.data.feature.AttendanceRow
 import com.clubviyo.player360.core.data.feature.DashboardRepository
@@ -21,6 +22,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -283,19 +285,15 @@ class AttendanceViewModel @Inject constructor(
         rowsJob = viewModelScope.launch {
             val squadId = attendanceRepository.sessionSquadId(sessionId) ?: _state.value.selectedSquadId ?: return@launch
             val session = attendanceRepository.session(sessionId)
-            attendanceRepository.observeRows(sessionId, squadId).collect { rows ->
-                val serverPresent = rows.count { it.serverStatus == "present" }
-                val pendingPresent = rows.count { it.pending && it.status == "present" && it.serverStatus != "present" }
-                val pendingAway = rows.count { it.pending && it.serverStatus == "present" && it.status != "present" }
+            combine(
+                attendanceRepository.observeRows(sessionId, squadId),
+                attendanceRepository.observeStatusRule(),
+            ) { rows, rule -> rows to AttendanceCounts.attended(rows, rule) }.collect { (rows, attended) ->
                 _state.update {
                     it.copy(
                         session = session ?: it.session,
                         rows = rows,
-                        pendingCount = com.clubviyo.player360.core.data.feature.AttendanceCounts.presentCount(
-                            serverPresent = serverPresent,
-                            pendingPresentNotOnServer = pendingPresent,
-                            pendingChangedAwayFromPresent = pendingAway,
-                        ),
+                        pendingCount = attended,
                     )
                 }
             }

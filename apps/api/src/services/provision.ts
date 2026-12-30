@@ -1,4 +1,4 @@
-import { NAMED_REGISTRIES } from '@cluberp/shared';
+import { ATTENDANCE_STATUS_SET, defaultCountsTowardAttendance, NAMED_REGISTRIES } from '@cluberp/shared';
 import { and, eq } from 'drizzle-orm';
 import type { DbTx } from '../db/types.js';
 import { namedRegistryTables, membershipPlans, seasons } from '../db/schema/master-data.js';
@@ -60,6 +60,7 @@ export async function ensureDefaultStatusOptionSets(tx: DbTx, tenantId: string) 
         code: item.code,
         label: item.label,
         sortOrder: index,
+        countsTowardAttendance: set.code === ATTENDANCE_STATUS_SET && defaultCountsTowardAttendance(item.code),
       });
     }
   }

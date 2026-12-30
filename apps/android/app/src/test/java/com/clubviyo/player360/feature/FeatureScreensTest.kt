@@ -256,7 +256,7 @@ class FeatureScreensTest {
         compose.onNodeWithText("Kasun Silva").assertIsDisplayed()
         compose.onNodeWithTag("status-player-4", useUnmergedTree = true).assertTextEquals("Late")
         compose.onNodeWithTag("mark-player-1-late").performClick()
-        compose.onNodeWithTag("attendance-count").assertIsDisplayed()
+        compose.onNodeWithTag("attendance-count").assertTextEquals("Attended 1 · unconfirmed")
         compose.onNodeWithText("Present · pending · On time").assertIsDisplayed()
         compose.onNodeWithText("Remarks for Nimal Perera").assertIsDisplayed()
         compose.onNodeWithText("Wed 30 Dec 2026, 1:30 pm").assertIsDisplayed()

@@ -471,7 +471,7 @@ paths:
         Requires `training.edit`. Upserts each listed player and leaves other players' rows in place.
         If any listed row has `expectedUpdatedAt` that does not match, the whole PUT returns 409.
         `status` must be an active code in the club `attendance_status` option set.
-        Only the code `present` counts as attended in attendance rates.
+        A status counts as attended in attendance rates when its option item has `countsTowardAttendance` true.
         Sync `attendance.upsert` also accepts a deactivated code that is still in that set.
       parameters:
         - $ref: '#/components/parameters/UuidId'
@@ -2260,6 +2260,9 @@ components:
           type: integer
         status:
           type: string
+        countsTowardAttendance:
+          type: boolean
+          description: Whether this status counts as attended. Always false outside the `attendance_status` set.
     ParameterSync:
       type: object
       properties:
@@ -2691,6 +2694,7 @@ components:
           type: integer
         attendanceRate:
           type: integer
+          description: Percentage of attendance marks whose status has `countsTowardAttendance` true. Calculated on read, so changing the setting also changes the rate for past marks.
         averageAssessmentScore:
           type: number
         assessmentCount:
@@ -3093,6 +3097,10 @@ components:
     OptionItem:
       type: object
       additionalProperties: true
+      properties:
+        countsTowardAttendance:
+          type: boolean
+          description: Whether this status counts as attended. Always false outside the `attendance_status` set.
     OptionSet:
       type: object
       additionalProperties: true
@@ -3109,6 +3117,9 @@ components:
           type: integer
         status:
           $ref: '#/components/schemas/RecordStatus'
+        countsTowardAttendance:
+          type: boolean
+          description: Only for the `attendance_status` set. Defaults to true for the codes `present` and `late` and false for others. True on another set returns 400.
     UpdateOptionItemRequest:
       type: object
       additionalProperties: false
@@ -3121,6 +3132,9 @@ components:
           type: integer
         status:
           $ref: '#/components/schemas/RecordStatus'
+        countsTowardAttendance:
+          type: boolean
+          description: Only for the `attendance_status` set. Omit it to keep the current value. True on another set returns 400.
     CreateOptionSetRequest:
       type: object
       additionalProperties: false

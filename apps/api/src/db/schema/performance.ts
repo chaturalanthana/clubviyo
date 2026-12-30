@@ -83,6 +83,8 @@ export const optionItems = pgTable(
     label: text('label').notNull(),
     sortOrder: integer('sort_order').notNull().default(0),
     status: text('status').notNull().default('active'),
+    /** Only meaningful in the attendance_status set. Always false elsewhere. */
+    countsTowardAttendance: boolean('counts_toward_attendance').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

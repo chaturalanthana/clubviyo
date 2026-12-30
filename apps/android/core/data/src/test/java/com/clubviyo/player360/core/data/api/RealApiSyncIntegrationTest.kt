@@ -152,7 +152,7 @@ class RealApiSyncIntegrationTest {
     }
 
     @Test
-    fun customLateStatusDisplaysFromConfigAndSyncsWithoutCountingAsPresent() = runBlocking {
+    fun lateStatusSyncsAndCountsAsAttendedWhenTheClubSettingIsOn(): Unit = runBlocking {
         val admin = login("clubadmin@cluberp.local", "ClubERP!club1")
         val context = get(admin, "/v1/me/context")
         val squadId = context["squads"]!!.jsonArray.first().jsonObject["id"]!!.jsonPrimitive.content
@@ -175,6 +175,11 @@ class RealApiSyncIntegrationTest {
             .items
             .first { it.code == "late" }
         assertEquals("Late", late.label)
+        patch(
+            admin,
+            "/v1/option-sets/$attendanceSetId/items/${late.id}",
+            """{"countsTowardAttendance":true}""",
+        )
 
         val player = post(
             admin,
@@ -215,11 +220,16 @@ class RealApiSyncIntegrationTest {
 
         val after = get(admin, "/v1/coaching/dashboard?squadId=$squadId")
         val decodedDashboard = json.decodeFromString(CoachingDashboardResponse.serializer(), after.toString())
-        assertTrue(decodedDashboard.attendanceRate <= rateBefore)
-        val present = pull["attendance"]!!.jsonObject["upserts"]!!.jsonArray
-            .map { it.jsonObject }
-            .count { it["sessionId"]!!.jsonPrimitive.content == sessionId && it["status"]!!.jsonPrimitive.content == "present" }
-        assertEquals(0, present)
+        assertTrue(decodedDashboard.attendanceRate >= rateBefore)
+        val switchedOff = patch(
+            admin,
+            "/v1/option-sets/$attendanceSetId/items/${late.id}",
+            """{"countsTowardAttendance":false}""",
+        )
+        assertEquals("false", switchedOff["countsTowardAttendance"]!!.jsonPrimitive.content)
+        val excluded = get(admin, "/v1/coaching/dashboard?squadId=$squadId")["attendanceRate"]!!.jsonPrimitive.content.toInt()
+        assertTrue(excluded < decodedDashboard.attendanceRate)
+        patch(admin, "/v1/option-sets/$attendanceSetId/items/${late.id}", """{"countsTowardAttendance":true}""")
     }
 
     private data class Session(val token: String, val tenantId: String)

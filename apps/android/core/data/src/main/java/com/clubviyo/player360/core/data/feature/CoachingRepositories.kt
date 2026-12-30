@@ -23,6 +23,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.encodeToString
@@ -201,11 +202,22 @@ class AttendanceRepository @Inject constructor(
     fun observeConflicts(): Flow<List<LocalAttendanceEntity>> =
         databaseProvider.currentOrNull()?.localAttendanceDao()?.observeConflicts() ?: flowOf(emptyList())
 
+    fun observeStatusRule(): Flow<AttendanceStatusRule> {
+        val db = databaseProvider.currentOrNull() ?: return flowOf(AttendanceStatusRule())
+        return db.configCacheDao().observe("config")
+            .map { row ->
+                AttendanceStatusRule.from(
+                    row?.json?.let { runCatching { json.decodeFromString<SyncConfigResponse>(it) }.getOrNull() },
+                )
+            }
+            .distinctUntilChanged()
+    }
+
     suspend fun statuses(): List<OptionItemDto> {
         val configRow = databaseProvider.currentOrNull()?.configCacheDao()?.get("config")
         val config = configRow?.json?.let { runCatching { json.decodeFromString<SyncConfigResponse>(it) }.getOrNull() }
         val items = config?.optionSets?.upserts
-            ?.firstOrNull { it.code == "attendance_status" }
+            ?.firstOrNull { it.code == ATTENDANCE_STATUS_SET }
             ?.items
             ?.filter { it.status == "active" }
             ?.sortedBy { it.sortOrder }

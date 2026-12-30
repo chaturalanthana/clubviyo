@@ -6,6 +6,7 @@ import type {
   ScoringMethod,
   TemplateKind,
 } from '@cluberp/shared';
+import { ATTENDANCE_STATUS_SET, defaultCountsTowardAttendance } from '@cluberp/shared';
 import {
   Button,
   ConfirmDialog,
@@ -16,6 +17,7 @@ import {
   PageHeader,
   SelectInput,
   StatusBadge,
+  Switch,
   TextInput,
   feedback,
 } from '@cluberp/ui';
@@ -27,7 +29,14 @@ import { useListPaging } from '../use-list-paging.js';
 
 type NamedItem = { id: string; code: string; name: string; status: string };
 type UnitItem = NamedItem & { symbol: string };
-type OptionItem = { id: string; code: string; label: string; sortOrder: number; status: string };
+type OptionItem = {
+  id: string;
+  code: string;
+  label: string;
+  sortOrder: number;
+  status: string;
+  countsTowardAttendance: boolean;
+};
 type OptionSet = NamedItem & { items?: OptionItem[] };
 type ParameterRow = {
   id: string;
@@ -596,6 +605,8 @@ export function OptionSetDetailPage() {
   const [name, setName] = useState('');
   const [status, setStatus] = useState('active');
   const [itemForm, setItemForm] = useState({ code: '', label: '' });
+  // Null until the admin changes it, so a new status follows the default for its code.
+  const [itemCounts, setItemCounts] = useState<boolean | null>(null);
   const [itemCodeError, setItemCodeError] = useState<string>();
   const [editItem, setEditItem] = useState<OptionItem | null>(null);
 
@@ -604,6 +615,12 @@ export function OptionSetDetailPage() {
     setName(query.data.name);
     setStatus(query.data.status);
   }, [query.data]);
+
+  const isAttendance = query.data?.code === ATTENDANCE_STATUS_SET;
+  const itemCode = itemForm.code.trim() || slugCode(itemForm.label);
+  const countsChecked = itemCounts ?? editItem?.countsTowardAttendance ?? defaultCountsTowardAttendance(itemCode);
+  const sendCounts = isAttendance && (!editItem || itemCounts !== null);
+  const countsField = sendCounts ? { countsTowardAttendance: countsChecked } : {};
 
   const saveSet = useMutation({
     mutationFn: () => api(`/v1/option-sets/${id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim(), status }) }),
@@ -619,20 +636,22 @@ export function OptionSetDetailPage() {
       editItem
         ? api(`/v1/option-sets/${id}/items/${editItem.id}`, {
             method: 'PATCH',
-            body: JSON.stringify({ code: itemForm.code.trim(), label: itemForm.label.trim() }),
+            body: JSON.stringify({ code: itemForm.code.trim(), label: itemForm.label.trim(), ...countsField }),
           })
         : api(`/v1/option-sets/${id}/items`, {
             method: 'POST',
             body: JSON.stringify({
-              code: itemForm.code.trim() || slugCode(itemForm.label),
+              code: itemCode,
               label: itemForm.label.trim(),
               sortOrder: query.data?.items?.length ?? 0,
+              ...countsField,
             }),
           }),
     onSuccess: () => {
       feedback.success(editItem ? 'Item updated.' : 'Item added.');
       setEditItem(null);
       setItemForm({ code: '', label: '' });
+      setItemCounts(null);
       setItemCodeError(undefined);
       void queryClient.invalidateQueries({ queryKey: ['option-set', id] });
       void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
@@ -650,6 +669,19 @@ export function OptionSetDetailPage() {
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['option-set', id] });
+    },
+    onError: (error) => saveError(error, 'Could not update item.'),
+  });
+  const toggleCounts = useMutation({
+    mutationFn: ({ item, counts }: { item: OptionItem; counts: boolean }) =>
+      api(`/v1/option-sets/${id}/items/${item.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ countsTowardAttendance: counts }),
+      }),
+    onSuccess: (_result, { item, counts }) => {
+      feedback.success(`${item.label} ${counts ? 'now counts' : 'no longer counts'} as attended.`);
+      void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
+      return queryClient.invalidateQueries({ queryKey: ['option-set', id] });
     },
     onError: (error) => saveError(error, 'Could not update item.'),
   });
@@ -678,7 +710,14 @@ export function OptionSetDetailPage() {
         ) : null}
       </section>
       <section className="rounded-xl border border-[var(--color-line)] bg-white p-5 space-y-4">
-        <h2 className="text-base font-semibold text-[var(--color-ink)]">Items</h2>
+        <div>
+          <h2 className="text-base font-semibold text-[var(--color-ink)]">Items</h2>
+          {isAttendance ? (
+            <p className="mt-1 text-sm text-[var(--color-muted)]">
+              Statuses that count as attended raise the attendance rate. A change also applies to marks already recorded.
+            </p>
+          ) : null}
+        </div>
         <div className="overflow-auto">
           <table className="w-full text-left text-sm">
             <thead>
@@ -686,6 +725,7 @@ export function OptionSetDetailPage() {
                 <th className="py-2">Code</th>
                 <th className="py-2">Label</th>
                 <th className="py-2">Status</th>
+                {isAttendance ? <th className="py-2">Counts as attended</th> : null}
                 <th className="py-2" />
               </tr>
             </thead>
@@ -697,6 +737,16 @@ export function OptionSetDetailPage() {
                   <td className="py-2">
                     <StatusBadge status={item.status} />
                   </td>
+                  {isAttendance ? (
+                    <td className="py-2">
+                      <Switch
+                        aria-label={`${item.label} counts as attended`}
+                        checked={item.countsTowardAttendance}
+                        disabled={!access.canEdit || toggleCounts.isPending}
+                        onCheckedChange={(counts) => toggleCounts.mutate({ item, counts })}
+                      />
+                    </td>
+                  ) : null}
                   <td className="py-2 text-right">
                     {access.canEdit ? (
                       <RowActions>
@@ -704,6 +754,7 @@ export function OptionSetDetailPage() {
                           onClick={() => {
                             setEditItem(item);
                             setItemForm({ code: item.code, label: item.label });
+                            setItemCounts(null);
                             setItemCodeError(undefined);
                           }}
                         />
@@ -745,6 +796,12 @@ export function OptionSetDetailPage() {
             <Button type="submit" disabled={saveItem.isPending || !itemForm.label.trim()}>
               {editItem ? 'Update item' : 'Add item'}
             </Button>
+            {isAttendance ? (
+              <label className="flex items-center gap-2 text-sm text-[var(--color-ink)] sm:col-span-3">
+                <input type="checkbox" checked={countsChecked} onChange={(e) => setItemCounts(e.target.checked)} />
+                Counts as attended
+              </label>
+            ) : null}
           </form>
         ) : null}
       </section>

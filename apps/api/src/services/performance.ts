@@ -31,7 +31,7 @@ import {
   squadIdsForQuery,
 } from './access.js';
 import { netMatchScore, scoreCapturedValue, scoreMatchEvent } from './scoring.js';
-import { assertStatusOption } from './status-options.js';
+import { assertStatusOption, attendanceRatePercent, loadAttendanceCounter } from './status-options.js';
 
 function storedScore(score: number): string {
   if (!Number.isFinite(score) || Math.abs(score) > MAX_STORED_DECIMAL) {
@@ -180,8 +180,7 @@ export async function coachingDashboard(ctx: TenantContext, squadId: string | un
             .select()
             .from(trainingAttendance)
             .where(and(eq(trainingAttendance.tenantId, ctx.tenantId), inArray(trainingAttendance.sessionId, sessionIds)));
-    const present = attendance.filter((row) => row.status === 'present').length;
-    const attendanceRate = attendance.length ? Math.round((present / attendance.length) * 100) : 0;
+    const attendanceRate = attendanceRatePercent(attendance, await loadAttendanceCounter(tx, ctx.tenantId));
 
     const availabilityRows =
       playerIds.length === 0

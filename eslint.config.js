@@ -8,6 +8,7 @@ export default tseslint.config(
   {
     ignores: [
       '**/dist/**',
+      'apps/android/**/build/**',
       '**/coverage/**',
       '**/node_modules/**',
       '**/.turbo/**',

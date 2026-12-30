@@ -164,6 +164,9 @@ interface LocalAttendanceDao {
     @Query("UPDATE local_attendance SET pending = 0, conflictJson = :conflictJson WHERE clientTransactionId = :id")
     suspend fun markConflict(id: String, conflictJson: String)
 
+    @Query("DELETE FROM local_attendance WHERE squadId = :squadId AND pending = 0 AND conflictJson IS NULL")
+    suspend fun purgeSettled(squadId: String)
+
     @Query("DELETE FROM local_attendance WHERE sessionId = :sessionId AND playerId = :playerId")
     suspend fun delete(sessionId: String, playerId: String)
 }

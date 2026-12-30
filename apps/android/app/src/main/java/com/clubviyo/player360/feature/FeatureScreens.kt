@@ -449,7 +449,7 @@ fun AttendanceMarkScreen(
 private fun CountLine(count: UnconfirmedCount) {
     val suffix = if (count.unconfirmed) " · unconfirmed" else ""
     Text(
-        "Present ${count.displayed}$suffix",
+        "Attended ${count.displayed}$suffix",
         color = if (count.unconfirmed) Warning else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.testTag("attendance-count"),
     )

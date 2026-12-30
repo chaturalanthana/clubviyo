@@ -45,7 +45,7 @@ import {
 } from './access.js';
 import { memberships } from '../db/schema/rbac.js';
 import { requireSport } from './performance-config.js';
-import { assertStatusOption } from './status-options.js';
+import { assertStatusOption, attendanceRatePercent, loadAttendanceCounter } from './status-options.js';
 import { sendMemberWelcomeEmail } from './member-welcome-email.js';
 import { sendSubscriptionPaymentEmail } from './subscription-payment-email.js';
 import { enqueueNotification } from './notifications.js';
@@ -1883,8 +1883,7 @@ export async function dashboard(ctx: TenantContext) {
     const attendance = (await tx.select().from(trainingAttendance).where(eq(trainingAttendance.tenantId, ctx.tenantId))).filter(
       (row) => scopedSessionIds.has(row.sessionId),
     );
-    const present = attendance.filter((row) => row.status === 'present').length;
-    const attendanceRate = attendance.length ? Math.round((present / attendance.length) * 100) : 0;
+    const attendanceRate = attendanceRatePercent(attendance, await loadAttendanceCounter(tx, ctx.tenantId));
     const months = Array.from({ length: 6 }, (_, index) => {
       const date = new Date();
       date.setUTCMonth(date.getUTCMonth() - (5 - index));
@@ -2130,7 +2129,7 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
         .filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)))
         .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate))
         .map(({ squadId: _squadId, ...row }) => row);
-      const present = rows.filter((row) => row.status === 'present').length;
+      const attendanceRate = attendanceRatePercent(rows, await loadAttendanceCounter(tx, tenantId));
       return {
         columns: [
           { key: 'sessionDate', label: 'Session', kind: 'date' },
@@ -2146,7 +2145,7 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
           { label: 'Records', value: String(rows.length) },
           {
             label: 'Attendance rate',
-            value: rows.length ? `${Math.round((present / rows.length) * 100)}%` : '0%',
+            value: `${attendanceRate}%`,
           },
         ],
       };
