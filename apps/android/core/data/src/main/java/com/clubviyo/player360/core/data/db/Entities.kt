@@ -46,6 +46,45 @@ data class OutboxEntity(
     val createdAtEpochMs: Long,
 )
 
+@Entity(tableName = "cached_sessions")
+data class CachedSessionEntity(
+    @PrimaryKey val id: String,
+    val squadId: String,
+    val json: String,
+    val startsAt: String,
+)
+
+@Entity(tableName = "cached_attendance")
+data class CachedAttendanceEntity(
+    @PrimaryKey val id: String,
+    val sessionId: String,
+    val playerId: String,
+    val json: String,
+)
+
+@Entity(
+    tableName = "local_attendance",
+    primaryKeys = ["sessionId", "playerId"],
+)
+data class LocalAttendanceEntity(
+    val sessionId: String,
+    val playerId: String,
+    val squadId: String,
+    val status: String,
+    val remarks: String?,
+    val clientTransactionId: String,
+    val pending: Boolean,
+    val conflictJson: String?,
+    val updatedAtEpochMs: Long,
+)
+
+@Entity(tableName = "cached_dashboard")
+data class CachedDashboardEntity(
+    @PrimaryKey val squadId: String,
+    val json: String,
+    val fetchedAtEpochMs: Long,
+)
+
 object OutboxStatus {
     const val PENDING = "pending"
     const val IN_FLIGHT = "in_flight"

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.clubviyo.player360.core.data.api.ApiException
 import com.clubviyo.player360.core.data.auth.AuthRepository
 import com.clubviyo.player360.core.data.auth.AuthState
+import com.clubviyo.player360.core.data.auth.SessionStore
 import com.clubviyo.player360.core.data.offline.OfflineAccess
 import com.clubviyo.player360.core.data.offline.OfflineAccessPolicy
 import com.clubviyo.player360.core.data.offline.OfflinePolicy
@@ -28,6 +29,7 @@ data class SessionUiState(
 class SessionViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val outboxRepository: OutboxRepository,
+    private val sessionStore: SessionStore,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SessionUiState())
     val state: StateFlow<SessionUiState> = _state
@@ -115,11 +117,16 @@ class SessionViewModel @Inject constructor(
     }
 
     private fun currentOfflineAccess(): OfflineAccess {
-        val last = authRepository.currentState().let {
-            // Session store last check is applied inside restore/login via markServerCheck.
-            null as Long?
-        }
-        return OfflineAccessPolicy.evaluate(last, System.currentTimeMillis(), OfflinePolicy())
+        val context = _state.value.auth?.context
+        val policy = OfflinePolicy(
+            normalAccessHours = context?.offlinePolicy?.normalAccessHours ?: 72,
+            medicalAccessHours = context?.offlinePolicy?.medicalAccessHours ?: 24,
+        )
+        return OfflineAccessPolicy.evaluate(
+            sessionStore.snapshot().lastServerCheckEpochMs,
+            System.currentTimeMillis(),
+            policy,
+        )
     }
 
     private fun Throwable.readable(): String = when (this) {
