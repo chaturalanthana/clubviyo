@@ -22,7 +22,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 951–955). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 968–996).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 953–957). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 970–998).
 
 Live check: player detail included both `photoData` and `documents`.
 
@@ -79,7 +79,7 @@ The setting has no history. Turning a status on or off changes the rate for ever
 
 ### Dashboard upcoming fixtures omit the opponent
 
-`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 440). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
+`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 436). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
 
 Live check: the dashboard payload for the seeded squad listed upcoming fixtures with no opponent fields. `GET /v1/fixtures` and `GET /v1/opposition-teams` both returned `200`.
 

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { getPool } from '../db/client.js';
 import { club, create, login, other, send, startTwoClubs, stopTwoClubs, type Club, type Json } from './helpers/two-clubs.js';
 
@@ -169,7 +169,22 @@ describe('deleting a user', () => {
     expect((await remove(first.userId, { ...club, token })).status).toBe(200);
 
     const second = await addUser('twice', 'editor');
-    const results = await Promise.all([remove(second.userId), remove(second.userId)]);
+    // Both requests find the user, then wait for this lock, so neither can finish before the other has started.
+    const lock = await getPool().connect();
+    let results: Awaited<ReturnType<typeof remove>>[];
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT id FROM memberships WHERE user_id = $1 FOR UPDATE', [second.userId]);
+      const requests = Promise.all([remove(second.userId), remove(second.userId)]);
+      await vi.waitFor(async () => {
+        const waiting = await rows("SELECT pid FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()");
+        expect(waiting).toHaveLength(2);
+      }, 5000);
+      await lock.query('COMMIT');
+      results = await requests;
+    } finally {
+      lock.release();
+    }
     expect(results.map((result) => result.status).sort()).toEqual([200, 404]);
   });
 });
