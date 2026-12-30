@@ -17,4 +17,11 @@ describe('catalogKeysForRole', () => {
   it('gives auditor view-only keys', () => {
     expect(catalogKeysForRole('auditor').every((key) => key.endsWith('.view'))).toBe(true);
   });
+
+  it('includes medical view and edit in the catalog', () => {
+    expect(catalogKeysForRole('admin')).toEqual(expect.arrayContaining(['medical.view', 'medical.edit']));
+    expect(catalogKeysForRole('editor')).toEqual(expect.arrayContaining(['medical.view', 'medical.edit']));
+    expect(catalogKeysForRole('auditor')).toContain('medical.view');
+    expect(catalogKeysForRole('auditor')).not.toContain('medical.edit');
+  });
 });

@@ -32,7 +32,7 @@ import { useListPaging } from '../use-list-paging.js';
 export function NamedRegistryPage({
   title,
   path,
-  description,
+  description: _description,
 }: {
   title: string;
   path: string;

@@ -470,8 +470,8 @@ export function FixturesPage() {
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Fixture | null>(null);
   const [resultFor, setResultFor] = useState<Fixture | null>(null);
-  const [homeScore, setHomeScore] = useState('0');
-  const [awayScore, setAwayScore] = useState('0');
+  const [_homeScore, setHomeScore] = useState('0');
+  const [_awayScore, setAwayScore] = useState('0');
   const [form, setForm] = useState({
     homeAway: 'home',
     kickoffAt: '',

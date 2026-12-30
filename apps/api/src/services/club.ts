@@ -35,6 +35,14 @@ import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
 import { newId } from '../lib/ids.js';
 import { logger } from '../lib/logger.js';
 import { writeAudit } from './audit.js';
+import {
+  assertSquadAccess,
+  canEditMedical,
+  canViewMedical,
+  redactPlayerMedical,
+  squadIdsForQuery,
+} from './access.js';
+import { memberships } from '../db/schema/rbac.js';
 import { sendMemberWelcomeEmail } from './member-welcome-email.js';
 import { sendSubscriptionPaymentEmail } from './subscription-payment-email.js';
 import { enqueueNotification } from './notifications.js';
@@ -52,6 +60,50 @@ function money(value: string | number | null | undefined) {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isUuid(value: string) {
   return UUID_RE.test(value);
+}
+
+async function requireClubSquad(tx: DbTx, ctx: TenantContext, squadId: string) {
+  const [squad] = await tx
+    .select({ id: squads.id })
+    .from(squads)
+    .where(and(eq(squads.id, squadId), eq(squads.tenantId, ctx.tenantId)))
+    .limit(1);
+  if (!squad) throw Errors.notFound('Squad not found.');
+  assertSquadAccess(ctx, squad.id, 'Squad not found.');
+  return squad;
+}
+
+async function requireClubPlayer(tx: DbTx, ctx: TenantContext, playerId: string) {
+  const [player] = await tx
+    .select()
+    .from(players)
+    .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)))
+    .limit(1);
+  if (!player) throw Errors.notFound('Player not found.');
+  assertSquadAccess(ctx, player.squadId, 'Player not found.');
+  return player;
+}
+
+async function requireClubSession(tx: DbTx, ctx: TenantContext, sessionId: string) {
+  const [session] = await tx
+    .select()
+    .from(trainingSessions)
+    .where(and(eq(trainingSessions.id, sessionId), eq(trainingSessions.tenantId, ctx.tenantId)))
+    .limit(1);
+  if (!session) throw Errors.notFound('Training session not found.');
+  assertSquadAccess(ctx, session.squadId, 'Training session not found.');
+  return session;
+}
+
+async function requireClubFixture(tx: DbTx, ctx: TenantContext, fixtureId: string) {
+  const [fixture] = await tx
+    .select()
+    .from(fixtures)
+    .where(and(eq(fixtures.id, fixtureId), eq(fixtures.tenantId, ctx.tenantId)))
+    .limit(1);
+  if (!fixture) throw Errors.notFound('Fixture not found.');
+  assertSquadAccess(ctx, fixture.squadId, 'Fixture not found.');
+  return fixture;
 }
 
 export async function listNamed(ctx: TenantContext, key: NamedRegistryKey, raw: Record<string, unknown>) {
@@ -411,6 +463,12 @@ export async function assignSubscription(ctx: TenantContext, memberId: string, p
       .where(and(eq(membershipPlans.id, planId), eq(membershipPlans.tenantId, ctx.tenantId)))
       .limit(1);
     if (!plan) throw Errors.notFound('Plan not found.');
+    const [member] = await tx
+      .select({ id: members.id })
+      .from(members)
+      .where(and(eq(members.id, memberId), eq(members.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!member) throw Errors.notFound('Member not found.');
     const endDate = addBillingCycle(startDate, plan.billingCycle as 'monthly' | 'quarterly' | 'annual');
     const subscriptionId = newId();
     await tx.insert(subscriptions).values({
@@ -749,7 +807,7 @@ export async function exportMembersCsv(ctx: TenantContext) {
   return `${header}\n${body}`;
 }
 
-async function listEntity<T extends { tenantId: unknown }>(
+async function listEntity(
   ctx: TenantContext,
   table: { tenantId: unknown },
   raw: Record<string, unknown>,
@@ -774,7 +832,24 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const filters = [eq(players.tenantId, ctx.tenantId)];
     if (query.filters.status) filters.push(eq(players.status, query.filters.status));
-    if (query.filters.squadId) filters.push(eq(players.squadId, query.filters.squadId));
+    if (query.filters.squadId) {
+      assertSquadAccess(ctx, query.filters.squadId, 'Squad not found.');
+      filters.push(eq(players.squadId, query.filters.squadId));
+    }
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    if (scopedSquadIds) {
+      if (scopedSquadIds.length === 0) {
+        return listResponse({
+          items: [],
+          limit: query.limit,
+          offset: query.offset,
+          sort: query.sort,
+          filters: query.filters,
+          hasMore: false,
+        });
+      }
+      filters.push(inArray(players.squadId, [...scopedSquadIds]));
+    }
     if (query.search) filters.push(ilike(players.searchText, `%${query.search.toLowerCase()}%`));
     const rows = await tx
       .select()
@@ -785,7 +860,7 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
     return listResponse({
-      items: sliced.items.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })),
+      items: sliced.items.map((row) => redactPlayerMedical(ctx, { ...row, createdAt: row.createdAt.toISOString() })),
       limit: query.limit,
       offset: query.offset,
       sort: query.sort,
@@ -808,10 +883,23 @@ export async function getPlayer(ctx: TenantContext, idOrCode: string) {
       )
       .limit(1);
     if (!row) throw Errors.notFound('Player not found.');
-    const injuryRows = await tx.select().from(injuries).where(eq(injuries.playerId, row.id)).orderBy(desc(injuries.occurredOn));
-    const attendance = await tx.select().from(trainingAttendance).where(eq(trainingAttendance.playerId, row.id));
-    const matches = await tx.select().from(matchSquad).where(eq(matchSquad.playerId, row.id));
-    return { ...row, injuries: injuryRows, attendance, matches };
+    assertSquadAccess(ctx, row.squadId, 'Player not found.');
+    const injuryRows = canViewMedical(ctx)
+      ? await tx
+          .select()
+          .from(injuries)
+          .where(and(eq(injuries.playerId, row.id), eq(injuries.tenantId, ctx.tenantId)))
+          .orderBy(desc(injuries.occurredOn))
+      : [];
+    const attendance = await tx
+      .select()
+      .from(trainingAttendance)
+      .where(and(eq(trainingAttendance.playerId, row.id), eq(trainingAttendance.tenantId, ctx.tenantId)));
+    const matches = await tx
+      .select()
+      .from(matchSquad)
+      .where(and(eq(matchSquad.playerId, row.id), eq(matchSquad.tenantId, ctx.tenantId)));
+    return redactPlayerMedical(ctx, { ...row, injuries: injuryRows, attendance, matches });
   });
 }
 
@@ -823,19 +911,23 @@ export async function savePlayer(ctx: TenantContext, input: Record<string, unkno
       ? (input.familyMembers as Array<{ id: string; name: string; relationship: string; phone: string; email: string }>)
       : [];
     const primaryFamily = familyMembers[0];
+    const squadId = (input.squadId as string) || null;
+    if (squadId) await requireClubSquad(tx, ctx, squadId);
+    else if (ctx.squadScope === 'assigned') throw Errors.notFound('Squad not found.');
+    const medicalWritable = canEditMedical(ctx);
     const payload = {
       firstName,
       lastName,
       dateOfBirth: (input.dateOfBirth as string) || null,
       positionId: (input.positionId as string) || null,
-      squadId: (input.squadId as string) || null,
+      squadId,
       heightCm: input.heightCm ? Number(input.heightCm) : null,
       weightKg: input.weightKg ? String(input.weightKg) : null,
-      medicalNotes: (input.medicalNotes as string) || null,
-      guardianName: primaryFamily?.name || (input.guardianName as string) || null,
-      guardianPhone: primaryFamily?.phone || (input.guardianPhone as string) || null,
-      guardianEmail: primaryFamily?.email || (input.guardianEmail as string) || null,
-      familyMembers,
+      medicalNotes: medicalWritable ? (input.medicalNotes as string) || null : null,
+      guardianName: medicalWritable ? primaryFamily?.name || (input.guardianName as string) || null : null,
+      guardianPhone: medicalWritable ? primaryFamily?.phone || (input.guardianPhone as string) || null : null,
+      guardianEmail: medicalWritable ? primaryFamily?.email || (input.guardianEmail as string) || null : null,
+      familyMembers: medicalWritable ? familyMembers : [],
       phone: (input.phone as string) || null,
       email: (input.email as string) || null,
       photoData: (input.photoData as string) || null,
@@ -845,29 +937,47 @@ export async function savePlayer(ctx: TenantContext, input: Record<string, unkno
       updatedAt: new Date(),
     };
     if (id) {
-      const [row] = await tx
-        .update(players)
-        .set(payload)
+      const [existing] = await tx
+        .select()
+        .from(players)
         .where(
           and(
             isUuid(id) ? eq(players.id, id) : eq(players.code, id.toUpperCase()),
             eq(players.tenantId, ctx.tenantId),
           ),
         )
+        .limit(1);
+      if (!existing) throw Errors.notFound();
+      assertSquadAccess(ctx, existing.squadId, 'Player not found.');
+      if (!medicalWritable) {
+        payload.medicalNotes = existing.medicalNotes;
+        payload.guardianName = existing.guardianName;
+        payload.guardianPhone = existing.guardianPhone;
+        payload.guardianEmail = existing.guardianEmail;
+        payload.familyMembers = existing.familyMembers;
+      }
+      const [row] = await tx
+        .update(players)
+        .set(payload)
+        .where(and(eq(players.id, existing.id), eq(players.tenantId, ctx.tenantId)))
         .returning();
       if (!row) throw Errors.notFound();
-      return row;
+      return redactPlayerMedical(ctx, row);
     }
     const code = await nextCode(tx, ctx.tenantId, 'players', 'PLY');
     const [row] = await tx.insert(players).values({ id: newId(), tenantId: ctx.tenantId, code, ...payload }).returning();
-    return row;
+    return redactPlayerMedical(ctx, row!);
   });
 }
 
 export async function listSquads(ctx: TenantContext) {
-  return withTenantTransaction(ctx.tenantId, (tx) =>
-    tx.select().from(squads).where(eq(squads.tenantId, ctx.tenantId)).orderBy(desc(squads.createdAt)),
-  );
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    if (scopedSquadIds && scopedSquadIds.length === 0) return [];
+    const filters = [eq(squads.tenantId, ctx.tenantId)];
+    if (scopedSquadIds) filters.push(inArray(squads.id, [...scopedSquadIds]));
+    return tx.select().from(squads).where(and(...filters)).orderBy(desc(squads.createdAt));
+  });
 }
 
 export async function getSquad(ctx: TenantContext, idOrCode: string) {
@@ -883,6 +993,7 @@ export async function getSquad(ctx: TenantContext, idOrCode: string) {
       )
       .limit(1);
     if (!squad) throw Errors.notFound('Squad not found.');
+    assertSquadAccess(ctx, squad.id, 'Squad not found.');
     const allPlayers = await tx
       .select({
         id: players.id,
@@ -897,6 +1008,10 @@ export async function getSquad(ctx: TenantContext, idOrCode: string) {
       .from(players)
       .where(eq(players.tenantId, ctx.tenantId))
       .orderBy(players.firstName, players.lastName);
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    const visiblePlayers = scopedSquadIds
+      ? allPlayers.filter((player) => player.squadId !== null && scopedSquadIds.includes(player.squadId))
+      : allPlayers;
     const positionRows = await tx
       .select({ id: namedRegistryTables['player-positions'].id, name: namedRegistryTables['player-positions'].name })
       .from(namedRegistryTables['player-positions'])
@@ -911,7 +1026,7 @@ export async function getSquad(ctx: TenantContext, idOrCode: string) {
     return {
       squad,
       positions: positionRows,
-      players: allPlayers.map((p) => ({
+      players: visiblePlayers.map((p) => ({
         ...p,
         positionName: lookup(positionNames, p.positionId),
         squadName: p.squadId ? (squadNames.get(p.squadId) ?? '') : '',
@@ -938,6 +1053,7 @@ export async function setSquadPlayers(
       )
       .limit(1);
     if (!squad) throw Errors.notFound('Squad not found.');
+    assertSquadAccess(ctx, squad.id, 'Squad not found.');
     const selected = new Set(playerIds.filter((id) => isUuid(id)));
     const current = await tx
       .select({ id: players.id })
@@ -952,6 +1068,14 @@ export async function setSquadPlayers(
       }
     }
     for (const playerId of selected) {
+      const [player] = await tx
+        .select()
+        .from(players)
+        .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)))
+        .limit(1);
+      if (!player) throw Errors.notFound('Player not found.');
+      if (player.squadId) assertSquadAccess(ctx, player.squadId, 'Player not found.');
+      else if (ctx.squadScope === 'assigned') throw Errors.notFound('Player not found.');
       await tx
         .update(players)
         .set({ squadId: squad.id, updatedAt: new Date() })
@@ -960,6 +1084,7 @@ export async function setSquadPlayers(
     if (positions && typeof positions === 'object') {
       for (const [playerId, positionId] of Object.entries(positions)) {
         if (!isUuid(playerId)) continue;
+        await requireClubPlayer(tx, ctx, playerId);
         const validPos = positionId && isUuid(positionId) ? positionId : null;
         await tx
           .update(players)
@@ -981,6 +1106,7 @@ export async function saveSquad(ctx: TenantContext, input: Record<string, unknow
       updatedAt: new Date(),
     };
     if (id) {
+      assertSquadAccess(ctx, id, 'Squad not found.');
       const [row] = await tx
         .update(squads)
         .set(payload)
@@ -989,6 +1115,7 @@ export async function saveSquad(ctx: TenantContext, input: Record<string, unknow
       if (!row) throw Errors.notFound();
       return row;
     }
+    if (ctx.squadScope === 'assigned') throw Errors.forbidden('Assigned squad scope cannot create squads.');
     const code = await nextCode(tx, ctx.tenantId, 'squads', 'SQD');
     const [row] = await tx.insert(squads).values({ id: newId(), tenantId: ctx.tenantId, code, ...payload }).returning();
     return row;
@@ -999,7 +1126,10 @@ export async function listStaff(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const rows = await tx.select().from(staff).where(eq(staff.tenantId, ctx.tenantId)).orderBy(desc(staff.createdAt));
     const links = await tx.select().from(staffSquads).where(eq(staffSquads.tenantId, ctx.tenantId));
-    return rows.map((row) => ({ ...row, squadIds: links.filter((link) => link.staffId === row.id).map((link) => link.squadId) }));
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    return rows
+      .map((row) => ({ ...row, squadIds: links.filter((link) => link.staffId === row.id).map((link) => link.squadId) }))
+      .filter((row) => !scopedSquadIds || row.squadIds.some((squadId) => scopedSquadIds.includes(squadId)));
   });
 }
 
@@ -1016,7 +1146,12 @@ export async function getStaff(ctx: TenantContext, idOrCode: string) {
       .select()
       .from(staffSquads)
       .where(and(eq(staffSquads.staffId, row.id), eq(staffSquads.tenantId, ctx.tenantId)));
-    return { ...row, squadIds: links.map((link) => link.squadId) };
+    const squadIds = links.map((link) => link.squadId);
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    if (scopedSquadIds && !squadIds.some((squadId) => scopedSquadIds.includes(squadId))) {
+      throw Errors.notFound();
+    }
+    return { ...row, squadIds };
   });
 }
 
@@ -1024,6 +1159,20 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const firstName = String(input.firstName ?? '');
     const lastName = String(input.lastName ?? '');
+    const userId = input.userId === undefined ? undefined : ((input.userId as string) || null);
+    if (userId) {
+      const [member] = await tx
+        .select({ id: memberships.id })
+        .from(memberships)
+        .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId), eq(memberships.status, 'active')))
+        .limit(1);
+      if (!member) throw Errors.notFound('User not found.');
+    }
+    if (Array.isArray(input.squadIds)) {
+      for (const squadId of input.squadIds as string[]) {
+        await requireClubSquad(tx, ctx, squadId);
+      }
+    }
     const payload: Record<string, unknown> = {
       firstName,
       lastName,
@@ -1034,16 +1183,31 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
       searchText: searchText(firstName, lastName),
       updatedAt: new Date(),
     };
+    if (userId !== undefined) payload.userId = userId;
     if (Array.isArray(input.documents)) {
       payload.documents = input.documents;
     }
     let staffId = id;
     if (id) {
       const isUuid = UUID_RE.test(id);
+      const [existing] = await tx
+        .select()
+        .from(staff)
+        .where(and(isUuid ? eq(staff.id, id) : eq(staff.code, id), eq(staff.tenantId, ctx.tenantId)))
+        .limit(1);
+      if (!existing) throw Errors.notFound();
+      const existingLinks = await tx
+        .select({ squadId: staffSquads.squadId })
+        .from(staffSquads)
+        .where(and(eq(staffSquads.staffId, existing.id), eq(staffSquads.tenantId, ctx.tenantId)));
+      const scopedSquadIds = squadIdsForQuery(ctx);
+      if (scopedSquadIds && !existingLinks.some((link) => scopedSquadIds.includes(link.squadId))) {
+        throw Errors.notFound();
+      }
       const [row] = await tx
         .update(staff)
         .set(payload)
-        .where(and(isUuid ? eq(staff.id, id) : eq(staff.code, id), eq(staff.tenantId, ctx.tenantId)))
+        .where(and(eq(staff.id, existing.id), eq(staff.tenantId, ctx.tenantId)))
         .returning();
       if (!row) throw Errors.notFound();
       staffId = row.id;
@@ -1057,6 +1221,7 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
         firstName,
         lastName,
         staffRoleId: (input.staffRoleId as string) || null,
+        userId: userId ?? null,
         phone: (input.phone as string) || null,
         email: (input.email as string) || null,
         documents: Array.isArray(input.documents) ? (input.documents as Record<string, unknown>[]) : [],
@@ -1066,7 +1231,7 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
       });
     }
     if (Array.isArray(input.squadIds) && staffId) {
-      await tx.delete(staffSquads).where(eq(staffSquads.staffId, staffId));
+      await tx.delete(staffSquads).where(and(eq(staffSquads.staffId, staffId), eq(staffSquads.tenantId, ctx.tenantId)));
       for (const squadId of input.squadIds as string[]) {
         await tx.insert(staffSquads).values({ tenantId: ctx.tenantId, staffId, squadId });
       }
@@ -1077,7 +1242,11 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
 
 export async function listFixtures(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const rows = await tx.select().from(fixtures).where(eq(fixtures.tenantId, ctx.tenantId)).orderBy(desc(fixtures.kickoffAt));
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    if (scopedSquadIds && scopedSquadIds.length === 0) return [];
+    const fixtureFilters = [eq(fixtures.tenantId, ctx.tenantId)];
+    if (scopedSquadIds) fixtureFilters.push(inArray(fixtures.squadId, [...scopedSquadIds]));
+    const rows = await tx.select().from(fixtures).where(and(...fixtureFilters)).orderBy(desc(fixtures.kickoffAt));
     const results = await tx.select().from(matchResults).where(eq(matchResults.tenantId, ctx.tenantId));
     return rows.map((row) => ({
       ...row,
@@ -1089,10 +1258,13 @@ export async function listFixtures(ctx: TenantContext) {
 
 export async function saveFixture(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const squadId = (input.squadId as string) || null;
+    if (squadId) await requireClubSquad(tx, ctx, squadId);
+    else if (ctx.squadScope === 'assigned') throw Errors.notFound('Squad not found.');
     const payload = {
       seasonId: (input.seasonId as string) || null,
       competitionId: (input.competitionId as string) || null,
-      squadId: (input.squadId as string) || null,
+      squadId,
       opponentId: (input.opponentId as string) || null,
       venueId: (input.venueId as string) || null,
       homeAway: (input.homeAway as string) || 'home',
@@ -1101,6 +1273,7 @@ export async function saveFixture(ctx: TenantContext, input: Record<string, unkn
       updatedAt: new Date(),
     };
     if (id) {
+      await requireClubFixture(tx, ctx, id);
       const [row] = await tx
         .update(fixtures)
         .set(payload)
@@ -1116,6 +1289,7 @@ export async function saveFixture(ctx: TenantContext, input: Record<string, unkn
 
 export async function saveMatchResult(ctx: TenantContext, fixtureId: string, input: Record<string, unknown>) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await requireClubFixture(tx, ctx, fixtureId);
     await tx
       .insert(matchResults)
       .values({
@@ -1134,16 +1308,25 @@ export async function saveMatchResult(ctx: TenantContext, fixtureId: string, inp
           updatedAt: new Date(),
         },
       });
-    await tx.update(fixtures).set({ status: 'played', updatedAt: new Date() }).where(eq(fixtures.id, fixtureId));
+    await tx
+      .update(fixtures)
+      .set({ status: 'played', updatedAt: new Date() })
+      .where(and(eq(fixtures.id, fixtureId), eq(fixtures.tenantId, ctx.tenantId)));
     if (Array.isArray(input.playerIds)) {
-      await tx.delete(matchSquad).where(eq(matchSquad.fixtureId, fixtureId));
+      await tx
+        .delete(matchSquad)
+        .where(and(eq(matchSquad.fixtureId, fixtureId), eq(matchSquad.tenantId, ctx.tenantId)));
       for (const playerId of input.playerIds as string[]) {
+        await requireClubPlayer(tx, ctx, playerId);
         await tx.insert(matchSquad).values({ tenantId: ctx.tenantId, fixtureId, playerId });
       }
     }
     if (Array.isArray(input.scorers)) {
-      await tx.delete(matchEvents).where(eq(matchEvents.fixtureId, fixtureId));
+      await tx
+        .delete(matchEvents)
+        .where(and(eq(matchEvents.fixtureId, fixtureId), eq(matchEvents.tenantId, ctx.tenantId)));
       for (const scorer of input.scorers as Array<Record<string, unknown>>) {
+        await requireClubPlayer(tx, ctx, String(scorer.playerId));
         await tx.insert(matchEvents).values({
           id: newId(),
           tenantId: ctx.tenantId,
@@ -1164,10 +1347,14 @@ export async function saveMatchResult(ctx: TenantContext, fixtureId: string, inp
 
 export async function listTraining(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    if (scopedSquadIds && scopedSquadIds.length === 0) return [];
+    const filters = [eq(trainingSessions.tenantId, ctx.tenantId)];
+    if (scopedSquadIds) filters.push(inArray(trainingSessions.squadId, [...scopedSquadIds]));
     const rows = await tx
       .select()
       .from(trainingSessions)
-      .where(eq(trainingSessions.tenantId, ctx.tenantId))
+      .where(and(...filters))
       .orderBy(desc(trainingSessions.startsAt));
     return rows.map((row) => ({ ...row, startsAt: row.startsAt.toISOString() }));
   });
@@ -1175,14 +1362,17 @@ export async function listTraining(ctx: TenantContext) {
 
 export async function saveTraining(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const squadId = String(input.squadId);
+    await requireClubSquad(tx, ctx, squadId);
     const payload = {
-      squadId: String(input.squadId),
+      squadId,
       venueId: (input.venueId as string) || null,
       startsAt: new Date(String(input.startsAt)),
       notes: (input.notes as string) || null,
       updatedAt: new Date(),
     };
     if (id) {
+      await requireClubSession(tx, ctx, id);
       const [row] = await tx
         .update(trainingSessions)
         .set(payload)
@@ -1205,8 +1395,12 @@ export async function saveAttendance(
   records: Array<{ playerId: string; status: string }>,
 ) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    await tx.delete(trainingAttendance).where(eq(trainingAttendance.sessionId, sessionId));
+    await requireClubSession(tx, ctx, sessionId);
+    await tx
+      .delete(trainingAttendance)
+      .where(and(eq(trainingAttendance.sessionId, sessionId), eq(trainingAttendance.tenantId, ctx.tenantId)));
     for (const record of records) {
+      await requireClubPlayer(tx, ctx, record.playerId);
       await tx.insert(trainingAttendance).values({
         tenantId: ctx.tenantId,
         sessionId,
@@ -1219,26 +1413,38 @@ export async function saveAttendance(
 }
 
 export async function getAttendance(ctx: TenantContext, sessionId: string) {
-  return withTenantTransaction(ctx.tenantId, (tx) =>
-    tx.select().from(trainingAttendance).where(eq(trainingAttendance.sessionId, sessionId)),
-  );
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await requireClubSession(tx, ctx, sessionId);
+    return tx
+      .select()
+      .from(trainingAttendance)
+      .where(and(eq(trainingAttendance.sessionId, sessionId), eq(trainingAttendance.tenantId, ctx.tenantId)));
+  });
 }
 
 export async function listInjuries(ctx: TenantContext) {
+  if (!canViewMedical(ctx)) throw Errors.forbidden('Missing permission medical.view.');
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const rows = await tx.select().from(injuries).where(eq(injuries.tenantId, ctx.tenantId)).orderBy(desc(injuries.occurredOn));
     const playerRows = await tx.select().from(players).where(eq(players.tenantId, ctx.tenantId));
-    return rows.map((row) => {
-      const player = playerRows.find((item) => item.id === row.playerId);
-      return { ...row, playerName: player ? `${player.firstName} ${player.lastName}` : '' };
-    });
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    return rows
+      .map((row) => {
+        const player = playerRows.find((item) => item.id === row.playerId);
+        return { ...row, playerName: player ? `${player.firstName} ${player.lastName}` : '', squadId: player?.squadId ?? null };
+      })
+      .filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)))
+      .map(({ squadId: _squadId, ...row }) => row);
   });
 }
 
 export async function saveInjury(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+  if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const playerId = String(input.playerId);
+    await requireClubPlayer(tx, ctx, playerId);
     const payload = {
-      playerId: String(input.playerId),
+      playerId,
       injuryTypeId: (input.injuryTypeId as string) || null,
       occurredOn: String(input.occurredOn),
       severity: (input.severity as string) || 'minor',
@@ -1248,6 +1454,13 @@ export async function saveInjury(ctx: TenantContext, input: Record<string, unkno
       updatedAt: new Date(),
     };
     if (id) {
+      const [existing] = await tx
+        .select()
+        .from(injuries)
+        .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
+        .limit(1);
+      if (!existing) throw Errors.notFound();
+      await requireClubPlayer(tx, ctx, existing.playerId);
       const [row] = await tx
         .update(injuries)
         .set(payload)
@@ -1421,23 +1634,42 @@ export async function dashboard(ctx: TenantContext) {
     const monthExpenses = expenseRows
       .filter((row) => String(row.incurredOn).startsWith(month))
       .reduce((sum, row) => sum + Number(row.amount), 0);
-    const upcoming = await tx
+    const scopedSquadIds = squadIdsForQuery(ctx);
+    const upcomingRows = await tx
       .select()
       .from(fixtures)
       .where(eq(fixtures.tenantId, ctx.tenantId))
-      .orderBy(fixtures.kickoffAt)
-      .limit(5);
-    const injuryRecords = await tx
-      .select()
-      .from(injuries)
-      .where(eq(injuries.tenantId, ctx.tenantId))
-      .orderBy(desc(injuries.occurredOn));
+      .orderBy(fixtures.kickoffAt);
+    const upcoming = upcomingRows
+      .filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)))
+      .slice(0, 5);
+    const injuryRecords = canViewMedical(ctx)
+      ? await tx
+          .select()
+          .from(injuries)
+          .where(eq(injuries.tenantId, ctx.tenantId))
+          .orderBy(desc(injuries.occurredOn))
+      : [];
     const playerRows = await tx.select().from(players).where(eq(players.tenantId, ctx.tenantId));
-    const injuryRows = injuryRecords.map((row) => {
-      const player = playerRows.find((item) => item.id === row.playerId);
-      return { ...row, playerName: player ? `${player.firstName} ${player.lastName}` : '' };
-    });
-    const attendance = await tx.select().from(trainingAttendance).where(eq(trainingAttendance.tenantId, ctx.tenantId));
+    const injuryRows = injuryRecords
+      .map((row) => {
+        const player = playerRows.find((item) => item.id === row.playerId);
+        return {
+          ...row,
+          playerName: player ? `${player.firstName} ${player.lastName}` : '',
+          squadId: player?.squadId ?? null,
+        };
+      })
+      .filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)));
+    const sessions = await tx.select().from(trainingSessions).where(eq(trainingSessions.tenantId, ctx.tenantId));
+    const scopedSessionIds = new Set(
+      sessions
+        .filter((session) => !scopedSquadIds || scopedSquadIds.includes(session.squadId))
+        .map((session) => session.id),
+    );
+    const attendance = (await tx.select().from(trainingAttendance).where(eq(trainingAttendance.tenantId, ctx.tenantId))).filter(
+      (row) => scopedSessionIds.has(row.sessionId),
+    );
     const present = attendance.filter((row) => row.status === 'present').length;
     const attendanceRate = attendance.length ? Math.round((present / attendance.length) * 100) : 0;
     const months = Array.from({ length: 6 }, (_, index) => {
@@ -1662,6 +1894,7 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
     }
 
     if (kind === 'attendance') {
+      const scopedSquadIds = squadIdsForQuery(ctx);
       const attendance = await tx.select().from(trainingAttendance).where(eq(trainingAttendance.tenantId, tenantId));
       const sessions = await tx.select().from(trainingSessions).where(eq(trainingSessions.tenantId, tenantId));
       const playerRows = await tx.select().from(players).where(eq(players.tenantId, tenantId));
@@ -1674,13 +1907,16 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
           return {
             sessionDate: session ? session.startsAt.toISOString().slice(0, 16).replace('T', ' ') : '',
             squad: squadRows.find((entry) => entry.id === session?.squadId)?.name ?? '',
+            squadId: session?.squadId ?? null,
             venue: lookup(venueNames, session?.venueId),
             playerCode: player?.code ?? '',
             player: personName(player),
             status: item.status,
           };
         })
-        .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate));
+        .filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)))
+        .sort((a, b) => b.sessionDate.localeCompare(a.sessionDate))
+        .map(({ squadId: _squadId, ...row }) => row);
       const present = rows.filter((row) => row.status === 'present').length;
       return {
         columns: [
@@ -1693,7 +1929,7 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
         ],
         rows,
         summary: [
-          { label: 'Sessions', value: String(new Set(attendance.map((item) => item.sessionId)).size) },
+          { label: 'Sessions', value: String(new Set(rows.map((item) => item.sessionDate)).size) },
           { label: 'Records', value: String(rows.length) },
           {
             label: 'Attendance rate',
@@ -1704,6 +1940,8 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
     }
 
     if (kind === 'injuries') {
+      if (!canViewMedical(ctx)) throw Errors.forbidden('Missing permission medical.view.');
+      const scopedSquadIds = squadIdsForQuery(ctx);
       const injuryRows = await tx
         .select()
         .from(injuries)
@@ -1712,19 +1950,23 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
       const playerRows = await tx.select().from(players).where(eq(players.tenantId, tenantId));
       const squadRows = await tx.select().from(squads).where(eq(squads.tenantId, tenantId));
       const typeNames = await nameLookup(tx, tenantId, namedRegistryTables['injury-types']);
-      const rows = injuryRows.map((row) => {
-        const player = playerRows.find((entry) => entry.id === row.playerId);
-        return {
-          occurredOn: row.occurredOn,
-          player: personName(player),
-          squad: squadRows.find((entry) => entry.id === player?.squadId)?.name ?? '',
-          injuryType: lookup(typeNames, row.injuryTypeId),
-          severity: row.severity,
-          expectedReturnOn: row.expectedReturnOn ?? '',
-          status: row.status,
-          notes: row.notes ?? '',
-        };
-      });
+      const rows = injuryRows
+        .map((row) => {
+          const player = playerRows.find((entry) => entry.id === row.playerId);
+          return {
+            occurredOn: row.occurredOn,
+            player: personName(player),
+            squad: squadRows.find((entry) => entry.id === player?.squadId)?.name ?? '',
+            squadId: player?.squadId ?? null,
+            injuryType: lookup(typeNames, row.injuryTypeId),
+            severity: row.severity,
+            expectedReturnOn: row.expectedReturnOn ?? '',
+            status: row.status,
+            notes: row.notes ?? '',
+          };
+        })
+        .filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)))
+        .map(({ squadId: _squadId, ...row }) => row);
       return {
         columns: [
           { key: 'occurredOn', label: 'Occurred', kind: 'date' },
@@ -1746,11 +1988,14 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
     }
 
     if (kind === 'fixtures') {
-      const fixtureRows = await tx
-        .select()
-        .from(fixtures)
-        .where(eq(fixtures.tenantId, tenantId))
-        .orderBy(desc(fixtures.kickoffAt));
+      const scopedSquadIds = squadIdsForQuery(ctx);
+      const fixtureRows = (
+        await tx
+          .select()
+          .from(fixtures)
+          .where(eq(fixtures.tenantId, tenantId))
+          .orderBy(desc(fixtures.kickoffAt))
+      ).filter((row) => !scopedSquadIds || (row.squadId !== null && scopedSquadIds.includes(row.squadId)));
       const results = await tx.select().from(matchResults).where(eq(matchResults.tenantId, tenantId));
       const squadRows = await tx.select().from(squads).where(eq(squads.tenantId, tenantId));
       const competitionNames = await nameLookup(tx, tenantId, namedRegistryTables.competitions);

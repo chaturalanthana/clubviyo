@@ -1,10 +1,15 @@
 import { hasPermission as checkPermission, type PermissionKey } from '@cluberp/shared';
 
+export type SquadScope = 'all' | 'assigned';
+
 export type TenantContext = {
   tenantId: string;
   userId: string;
   sessionId: string;
   permissions: ReadonlySet<PermissionKey>;
+  squadScope: SquadScope;
+  /** Squad IDs the caller may access. `null` means every squad in the club. */
+  assignedSquadIds: readonly string[] | null;
   correlationId: string;
   actorIp?: string;
   actorUserAgent?: string;

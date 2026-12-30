@@ -46,7 +46,7 @@ function cookieOptions() {
 authRouter.post('/signup', validateBody(tenantSignupRequestSchema), async (req, res, next) => {
   try {
     const created = await signupTenant(req.body);
-    const verification = await issueEmailVerification(created.userId);
+    await issueEmailVerification(created.userId);
     res.status(201).json({
       message: 'Your club is created. Verify your email before signing in.',
       email: created.email,

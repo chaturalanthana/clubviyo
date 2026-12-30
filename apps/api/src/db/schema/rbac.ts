@@ -55,6 +55,7 @@ export const memberships = pgTable(
       .notNull()
       .references(() => roles.id),
     status: text('status').notNull().default('active'),
+    squadScope: text('squad_scope').notNull().default('all'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

@@ -5,12 +5,10 @@ import { api, ApiClientError } from '../api.js';
 import { useAuth } from '../auth.js';
 import { DocumentShareModal, type ShareablePdfDocument } from '../components/document-share-modal.js';
 import {
-  DOCUMENT_KIND_LABEL,
   PAGE_W_PT,
   TABLE_ROWS,
   TEMPLATE_TOKENS,
   createElement,
-  defaultTemplate,
   elementLabel,
   fillTokens,
   normalizeTokenSpacing,
@@ -18,7 +16,6 @@ import {
   presetsForDocument,
   renderDocumentPdf,
   renderKind,
-  resolveTemplate,
   resolveTokens,
   tableRows,
   type CustomDocumentTemplate,
@@ -60,7 +57,6 @@ type MarqueeState = {
   currentY: number;
 };
 
-const KINDS: DocumentKind[] = ['letter'];
 const MIN_ZOOM = 0.4;
 const MAX_ZOOM = 3;
 const FONT_SIZES = [6, 7, 8, 8.5, 9, 9.5, 10, 10.5, 11, 11.5, 12, 13, 13.5, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36];
