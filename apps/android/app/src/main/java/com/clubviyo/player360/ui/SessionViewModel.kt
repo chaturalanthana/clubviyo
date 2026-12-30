@@ -10,6 +10,7 @@ import com.clubviyo.player360.core.data.offline.OfflineAccess
 import com.clubviyo.player360.core.data.offline.OfflineAccessPolicy
 import com.clubviyo.player360.core.data.offline.OfflinePolicy
 import com.clubviyo.player360.core.data.sync.OutboxRepository
+import com.clubviyo.player360.core.data.sync.SyncEngine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +31,9 @@ class SessionViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val outboxRepository: OutboxRepository,
     private val sessionStore: SessionStore,
+    syncEngine: SyncEngine,
 ) : ViewModel() {
+    val syncFailed: StateFlow<Boolean> = syncEngine.failed
     private val _state = MutableStateFlow(SessionUiState())
     val state: StateFlow<SessionUiState> = _state
 

@@ -1,5 +1,6 @@
 package com.clubviyo.player360.core.data.sync
 
+import android.util.Log
 import com.clubviyo.player360.core.data.api.ClientTransactionDto
 import com.clubviyo.player360.core.data.api.IdListDelta
 import com.clubviyo.player360.core.data.api.Player360Api
@@ -26,6 +27,9 @@ import com.clubviyo.player360.core.data.profile.MedicalCache
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,7 +47,32 @@ class SyncEngine @Inject constructor(
     private val medicalCache: MedicalCache,
     private val featureAccess: FeatureAccess,
 ) {
+    private val _failed = MutableStateFlow(false)
+
+    /** True after a run stopped on an unexpected error, until a later run succeeds. */
+    val failed: StateFlow<Boolean> = _failed
+
     suspend fun syncOnce(): SyncRunResult {
+        val result = try {
+            run()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            SyncRunResult.Retry
+        } catch (error: Exception) {
+            // Only the type is logged. Serialization messages quote the data they failed on.
+            Log.e(TAG, "Sync failed: ${error.javaClass.name}")
+            SyncRunResult.Failed
+        }
+        when (result) {
+            is SyncRunResult.Success -> _failed.value = false
+            SyncRunResult.Failed -> _failed.value = true
+            SyncRunResult.Retry, SyncRunResult.Skipped -> Unit
+        }
+        return result
+    }
+
+    private suspend fun run(): SyncRunResult {
         val snap = sessionStore.snapshot()
         val user = snap.user ?: return SyncRunResult.Skipped
         val tenantId = snap.tenantId ?: return SyncRunResult.Skipped
@@ -277,13 +306,13 @@ class SyncEngine @Inject constructor(
         storeConfigCollection(db, "venues", config.venues)
     }
 
-    private suspend fun <T> storeConfigCollection(db: Player360Database, name: String, delta: IdListDelta<T>) {
+    private suspend inline fun <reified T> storeConfigCollection(db: Player360Database, name: String, delta: IdListDelta<T>) {
         db.configCacheDao().put(
             CachedConfigEntity(name, json.encodeToString(delta.upserts), json.encodeToString(delta.ids)),
         )
     }
 
-    private suspend fun <T> storeSquadCollection(
+    private suspend inline fun <reified T> storeSquadCollection(
         db: Player360Database,
         squadId: String,
         name: String,
@@ -344,6 +373,7 @@ class SyncEngine @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "Player360Sync"
         const val KEY_CONFIG_CURSOR = "configCursor"
         const val KEY_SQUAD_CURSOR_PREFIX = "squadCursor:"
         const val KEY_POLICY_NORMAL = "offline.normalHours"
@@ -355,6 +385,7 @@ class SyncEngine @Inject constructor(
 sealed class SyncRunResult {
     data object Skipped : SyncRunResult()
     data object Retry : SyncRunResult()
+    data object Failed : SyncRunResult()
     data class Success(val submitted: Int) : SyncRunResult()
 }
 

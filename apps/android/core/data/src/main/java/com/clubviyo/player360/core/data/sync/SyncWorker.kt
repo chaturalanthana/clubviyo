@@ -17,6 +17,7 @@ class SyncWorker @AssistedInject constructor(
         return when (syncEngine.syncOnce()) {
             is SyncRunResult.Success, SyncRunResult.Skipped -> Result.success()
             SyncRunResult.Retry -> Result.retry()
+            SyncRunResult.Failed -> Result.failure()
         }
     }
 }
