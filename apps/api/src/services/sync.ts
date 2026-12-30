@@ -537,7 +537,12 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
       return { clientTransactionId: item.clientTransactionId, status: 'applied', serverId: row!.id };
     }
     case 'match.event.reversal': {
-      requireItemPermission(ctx, 'performance.edit');
+      if (
+        !hasPermission(ctx.permissions, 'performance.create') &&
+        !hasPermission(ctx.permissions, 'performance.edit')
+      ) {
+        throw Errors.forbidden('Missing permission performance.create or performance.edit.');
+      }
       const payload = parsePayload(matchEventReversalPayloadSchema, item.payload);
       let eventId = payload.reversesServerId;
       if (!eventId && payload.reversesClientTransactionId) {

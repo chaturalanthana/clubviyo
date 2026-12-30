@@ -135,6 +135,7 @@ class SyncEngine @Inject constructor(
             when (status) {
                 OutboxStatus.APPLIED, OutboxStatus.DUPLICATE -> {
                     db.localAttendanceDao().markSettled(result.clientTransactionId)
+                    db.localMatchEventDao().markSettled(result.clientTransactionId, result.serverId)
                     db.localAvailabilityDao().markSettled(result.clientTransactionId)
                     db.localInjuryDao().markSettled(result.clientTransactionId)
                 }

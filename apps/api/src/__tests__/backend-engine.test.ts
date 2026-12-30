@@ -310,6 +310,105 @@ describe('backend engine', () => {
     expect(recorders.status).toBe(200);
   });
 
+  it('lets a recorder with performance.create reverse only their own events', async () => {
+    await seedCustomUser(clubA, 'recorder@cluberp.local', 'Match Recorder', [
+      'fixtures.view',
+      'performance.view',
+      'performance.create',
+    ]);
+    const recorderToken = await login('recorder@cluberp.local', 'ClubERP!club1');
+    const me = await api(recorderToken, clubA.tenantId, 'GET', '/v1/me/context');
+    const recorderId = String((me.json?.user as { id: string }).id);
+    const undoParam = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/parameters', {
+      name: 'Try undo',
+      code: 'try_undo',
+      definition: { valueType: 'integer', scoringMethod: 'points', scoringConfig: { points: 5 } },
+    });
+    expect(undoParam.status).toBe(201);
+
+    const cleared = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/fixtures/${clubA.fixtureAId}/recorders`, {
+      userIds: [recorderId, clubA.adminUserId],
+    });
+    expect(cleared.status).toBe(200);
+
+    const own = await api(recorderToken, clubA.tenantId, 'POST', `/v1/fixtures/${clubA.fixtureAId}/performance-events`, {
+      playerId: clubA.playerAId,
+      eventCode: 'try_undo',
+    });
+    expect(own.status).toBe(201);
+    const ownReverse = await api(
+      recorderToken,
+      clubA.tenantId,
+      'POST',
+      `/v1/performance-events/${String(own.json?.id)}/reverse`,
+      {},
+    );
+    expect(ownReverse.status).toBe(201);
+    expect(ownReverse.json?.eventKind).toBe('reversal');
+
+    const theirs = await api(clubA.adminToken, clubA.tenantId, 'POST', `/v1/fixtures/${clubA.fixtureAId}/performance-events`, {
+      playerId: clubA.playerAId,
+      eventCode: 'try_undo',
+    });
+    expect(theirs.status).toBe(201);
+    const blocked = await api(
+      recorderToken,
+      clubA.tenantId,
+      'POST',
+      `/v1/performance-events/${String(theirs.json?.id)}/reverse`,
+      {},
+    );
+    expect(blocked.status).toBe(403);
+
+    const eventClientId = crypto.randomUUID();
+    const synced = await api(recorderToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        {
+          clientTransactionId: eventClientId,
+          type: 'match.event',
+          occurredAt: '2026-12-30T09:00:00.000Z',
+          payload: { fixtureId: clubA.fixtureAId, playerId: clubA.playerAId, eventCode: 'try_undo' },
+        },
+      ],
+    });
+    expect(((synced.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+    const syncReverse = await api(recorderToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        {
+          clientTransactionId: crypto.randomUUID(),
+          type: 'match.event.reversal',
+          occurredAt: '2026-12-30T09:01:00.000Z',
+          payload: { reversesClientTransactionId: eventClientId },
+        },
+      ],
+    });
+    expect(((syncReverse.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+
+    const otherClientId = crypto.randomUUID();
+    const other = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        {
+          clientTransactionId: otherClientId,
+          type: 'match.event',
+          occurredAt: '2026-12-30T09:02:00.000Z',
+          payload: { fixtureId: clubA.fixtureAId, playerId: clubA.playerAId, eventCode: 'try_undo' },
+        },
+      ],
+    });
+    expect(((other.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+    const syncBlocked = await api(recorderToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        {
+          clientTransactionId: crypto.randomUUID(),
+          type: 'match.event.reversal',
+          occurredAt: '2026-12-30T09:03:00.000Z',
+          payload: { reversesClientTransactionId: otherClientId },
+        },
+      ],
+    });
+    expect(((syncBlocked.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('rejected');
+  });
+
   it('backfills performance permissions onto roles and custom membership grants', async () => {
     const pool = new pg.Pool({ connectionString: embedded.connectionString });
     pool.on('error', () => undefined);
