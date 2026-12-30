@@ -51,6 +51,7 @@ import {
   squadIdsForQuery,
 } from './access.js';
 import { memberships } from '../db/schema/rbac.js';
+import { editedBy, editorId, hasUnseenEdit, isSuperseded, lockTenantSync, queuedEdit } from './edit-conflicts.js';
 import { requireSport } from './performance-config.js';
 import { assertStatusOption, attendanceRatePercent, loadAttendanceCounter } from './status-options.js';
 import { sendMemberWelcomeEmail } from './member-welcome-email.js';
@@ -1530,7 +1531,8 @@ export type AttendanceUpsertInput = {
   status: string;
   remarks?: string | null;
   expectedUpdatedAt?: string | null;
-  recordedAt?: string | null;
+  /** Set for an edit queued on a phone. Without `expectedUpdatedAt`, the coach saw no mark. */
+  recordedAt?: string;
   allowInactiveStatus?: boolean;
 };
 
@@ -1561,6 +1563,7 @@ export async function upsertAttendanceRecord(
     throw Errors.validation('Player is not in this squad.', { playerId: 'Not in this squad.' });
   }
   await assertStatusOption(tx, ctx.tenantId, 'attendance_status', input.status, Boolean(input.allowInactiveStatus));
+  await lockTenantSync(tx, ctx.tenantId);
   const [existing] = await tx
     .select()
     .from(trainingAttendance)
@@ -1576,29 +1579,22 @@ export async function upsertAttendanceRecord(
   if (existing) {
     const sameValue = existing.status === input.status && (existing.remarks ?? null) === (remarks ?? null);
     if (sameValue) return { outcome: 'applied', record: existing };
-    if (input.expectedUpdatedAt) {
-      if (existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()) {
-        return {
-          outcome: 'conflict',
-          record: existing,
-          reason: 'Attendance was updated by another coach.',
-        };
-      }
-    } else if (input.recordedAt && existing.updatedAt.getTime() > new Date(input.recordedAt).getTime()) {
-      return {
-        outcome: 'conflict',
-        record: existing,
-        reason: 'Attendance was updated by another coach.',
-      };
+    const edit = input.recordedAt ? queuedEdit(ctx.userId, input.expectedUpdatedAt, input.recordedAt) : null;
+    const conflict = edit
+      ? hasUnseenEdit(existing, edit)
+      : Boolean(input.expectedUpdatedAt) &&
+        existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt!).toISOString();
+    if (conflict) {
+      return { outcome: 'conflict', record: existing, reason: 'Attendance was updated by another coach.' };
     }
+    if (edit && isSuperseded(existing, edit)) return { outcome: 'applied', record: existing };
     const now = new Date();
     const [updated] = await tx
       .update(trainingAttendance)
       .set({
         status: input.status,
         remarks: remarks ?? null,
-        recordedBy: ctx.userId,
-        recordedAt: input.recordedAt ? new Date(input.recordedAt) : now,
+        ...editedBy(ctx.userId, existing, edit?.recordedAt ?? now),
         updatedAt: now,
       })
       .where(
@@ -1622,7 +1618,7 @@ export async function upsertAttendanceRecord(
       status: input.status,
       remarks: remarks ?? null,
       recordedBy: ctx.userId,
-      recordedAt: input.recordedAt ? new Date(input.recordedAt) : now,
+      recordedAt: input.recordedAt ? queuedEdit(ctx.userId, null, input.recordedAt).recordedAt : now,
       updatedAt: now,
     })
     .returning();
@@ -1682,7 +1678,7 @@ export async function listInjuries(ctx: TenantContext) {
 
 export async function saveInjury(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
-  return withTenantTransaction(ctx.tenantId, (tx) => saveInjuryInTx(tx, ctx, input, id, undefined, false));
+  return withTenantTransaction(ctx.tenantId, (tx) => saveInjuryInTx(tx, ctx, input, id));
 }
 
 export async function saveInjuryInTx(
@@ -1690,17 +1686,24 @@ export async function saveInjuryInTx(
   ctx: TenantContext,
   input: Record<string, unknown>,
   id?: string,
-  expectedUpdatedAt?: string | null,
-  createIfMissing = false,
-  allowInactiveStatus = false,
+  options: {
+    expectedUpdatedAt?: string | null;
+    /** Set for an edit queued on a phone. */
+    recordedAt?: string;
+    createIfMissing?: boolean;
+    allowInactiveStatus?: boolean;
+  } = {},
 ) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
     const playerId = String(input.playerId);
     await requireClubPlayer(tx, ctx, playerId);
     const status = (input.status as string) || 'open';
-    await assertStatusOption(tx, ctx.tenantId, 'injury_status', status, allowInactiveStatus);
+    await assertStatusOption(tx, ctx.tenantId, 'injury_status', status, Boolean(options.allowInactiveStatus));
     await requireClubReferences(tx, ctx, { injuryTypeId: input.injuryTypeId as string | null });
-    const payload = {
+    const now = new Date();
+    const edit = options.recordedAt ? queuedEdit(ctx.userId, options.expectedUpdatedAt, options.recordedAt) : null;
+    const recordedAt = edit?.recordedAt ?? now;
+    const values = {
       playerId,
       injuryTypeId: (input.injuryTypeId as string) || null,
       occurredOn: String(input.occurredOn),
@@ -1708,9 +1711,9 @@ export async function saveInjuryInTx(
       expectedReturnOn: (input.expectedReturnOn as string) || null,
       notes: (input.notes as string) || null,
       status,
-      updatedAt: new Date(),
     };
     if (id) {
+      await lockTenantSync(tx, ctx.tenantId);
       const [existing] = await tx
         .select()
         .from(injuries)
@@ -1719,22 +1722,36 @@ export async function saveInjuryInTx(
       if (existing) {
         if (existing.tenantId !== ctx.tenantId) throw Errors.notFound('Injury not found.');
         await requireClubPlayer(tx, ctx, existing.playerId);
-        if (expectedUpdatedAt && existing.updatedAt.toISOString() !== new Date(expectedUpdatedAt).toISOString()) {
-          throw Errors.conflict('Injury was updated by another user.');
+        if (edit) {
+          const unchanged = (Object.keys(values) as Array<keyof typeof values>).every((key) => existing[key] === values[key]);
+          if (unchanged) return existing;
+          if (hasUnseenEdit(existing, edit)) {
+            // Notes are left out: this result is stored with the transaction, outside the medical tables.
+            throw Errors.conflict('Injury was updated by another user.', {
+              id: existing.id,
+              playerId: existing.playerId,
+              occurredOn: existing.occurredOn,
+              severity: existing.severity,
+              status: existing.status,
+              updatedAt: existing.updatedAt.toISOString(),
+            });
+          }
+          if (isSuperseded(existing, edit)) return existing;
         }
         const [row] = await tx
           .update(injuries)
-          .set(payload)
+          .set({ ...values, ...editedBy(editorId(ctx), existing, recordedAt), updatedAt: now })
           .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
           .returning();
         if (!row) throw Errors.notFound();
         return row;
       }
-      if (!createIfMissing) throw Errors.notFound();
-      const [created] = await tx.insert(injuries).values({ id, tenantId: ctx.tenantId, ...payload }).returning();
-      return created;
+      if (!options.createIfMissing) throw Errors.notFound();
     }
-    const [row] = await tx.insert(injuries).values({ id: newId(), tenantId: ctx.tenantId, ...payload }).returning();
+    const [row] = await tx
+      .insert(injuries)
+      .values({ id: id ?? newId(), tenantId: ctx.tenantId, ...values, recordedBy: editorId(ctx), recordedAt, updatedAt: now })
+      .returning();
     return row;
 }
 

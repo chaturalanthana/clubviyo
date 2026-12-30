@@ -67,6 +67,7 @@ describe('deleting a user', () => {
     });
     await post('/v1/player-positions', { name: 'Keeper' });
     const eventId = await post(`/v1/fixtures/${club.fixtureId}/performance-events`, { playerId: club.playerId, eventCode: 'try' });
+    await post('/v1/injuries', { playerId: club.playerId, occurredOn: '2026-12-01', severity: 'minor' });
     await post(`/v1/injuries/${club.injuryId}/updates`, { notes: 'Better' });
     const availability = { status: 'available', effectiveOn: '2026-12-01' };
     expect((await send('PUT', `/v1/players/${club.playerId}/availability`, availability, as)).status).toBe(200);

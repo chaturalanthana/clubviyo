@@ -264,10 +264,12 @@ describe('attendance status setting', () => {
       pool.query(`UPDATE option_items SET ${change} WHERE tenant_id = $1 AND code = 'late'`, [club.tenantId]);
     const { runMigrations } = await import('../db/migrate.js');
     const migrateFrom0006 = async () => {
-      const latest = await pool.query(
-        `DELETE FROM public.__drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM public.__drizzle_migrations)`,
-      );
-      expect(latest.rowCount).toBe(1);
+      const journal = JSON.parse(fs.readFileSync(path.resolve(here, '../../drizzle/meta/_journal.json'), 'utf8')) as {
+        entries: Array<{ tag: string; when: number }>;
+      };
+      const from = journal.entries.find((entry) => entry.tag === '0006_attendance_counts')!.when;
+      const later = await pool.query('DELETE FROM public.__drizzle_migrations WHERE created_at > $1', [from]);
+      expect(later.rowCount).toBeGreaterThan(0);
       await runMigrations(embedded.connectionString);
     };
     try {

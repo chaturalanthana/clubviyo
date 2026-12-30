@@ -57,6 +57,13 @@
       "when": 1799200000000,
       "tag": "0007_late_attendance_status",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1799300000000,
+      "tag": "0008_edit_conflicts",
+      "breakpoints": true
     }
   ]
 }

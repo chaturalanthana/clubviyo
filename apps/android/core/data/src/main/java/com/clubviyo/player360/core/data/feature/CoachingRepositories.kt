@@ -16,6 +16,7 @@ import com.clubviyo.player360.core.data.db.DatabaseProvider
 import com.clubviyo.player360.core.data.db.LocalAttendanceEntity
 import com.clubviyo.player360.core.data.db.OutboxEntity
 import com.clubviyo.player360.core.data.db.OutboxStatus
+import com.clubviyo.player360.core.data.db.Player360Database
 import com.clubviyo.player360.core.data.sync.SyncScheduler
 import java.time.Instant
 import java.util.UUID
@@ -243,9 +244,7 @@ class AttendanceRepository @Inject constructor(
             ?: error("Open a user/club database before recording work.")
         val clientTransactionId = UUID.randomUUID().toString()
         val occurredAt = Instant.now().toString()
-        val expectedUpdatedAt = db.attendanceCacheDao().forPlayer(sessionId, playerId)?.json?.let { blob ->
-            runCatching { json.decodeFromString<AttendanceSyncDto>(blob).updatedAt }.getOrNull()
-        }
+        val expectedUpdatedAt = seenUpdatedAt(db, sessionId, playerId)
         val payload = json.encodeToJsonElement(
             AttendanceUpsertPayload(sessionId, playerId, status, remarks, expectedUpdatedAt),
         ).jsonObject
@@ -280,6 +279,20 @@ class AttendanceRepository @Inject constructor(
         }
         syncScheduler.enqueueNow()
         return clientTransactionId
+    }
+
+    /**
+     * The version of the server's mark the coach has seen. An unsent mark hides anything pulled after it,
+     * so a correction keeps that mark's version and another coach's newer mark still conflicts.
+     */
+    private suspend fun seenUpdatedAt(db: Player360Database, sessionId: String, playerId: String): String? {
+        val unsent = db.localAttendanceDao().forSession(sessionId).firstOrNull { it.playerId == playerId && it.pending }
+        if (unsent != null) {
+            val payload = db.outboxDao().get(unsent.clientTransactionId)?.payloadJson ?: return null
+            return json.decodeFromString<AttendanceUpsertPayload>(payload).expectedUpdatedAt
+        }
+        val cached = db.attendanceCacheDao().forPlayer(sessionId, playerId)?.json ?: return null
+        return runCatching { json.decodeFromString<AttendanceSyncDto>(cached).updatedAt }.getOrNull()
     }
 
     suspend fun markBulk(

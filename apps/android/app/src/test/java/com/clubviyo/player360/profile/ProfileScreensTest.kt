@@ -80,7 +80,7 @@ class ProfileScreensTest {
     @Test
     fun availabilityConflictAndMedicalInjuryAreVisibleWhenAllowed() {
         val snapshot = snapshot(canSeeMedical = true).copy(
-            availabilityConflict = """{"reason":"Availability was updated by another coach.","serverRecord":{}}""",
+            availabilityConflict = """{"reason":"Availability was updated by another coach.","serverRecord":{"status":"injured"}}""",
             canEditMedical = true,
         )
         compose.setContent {
@@ -103,6 +103,7 @@ class ProfileScreensTest {
         }
         compose.onNodeWithTag("availability-conflict").assertExists()
         compose.onNodeWithText("Availability was updated by another coach.").assertExists()
+        compose.onNodeWithText("On the server: injured").assertExists()
         compose.onNodeWithTag("injury-injury-1").assertIsDisplayed()
         saveScreenshot("profile-conflict-and-injury")
         saveHardeningScreenshot("medical-injury-visible")

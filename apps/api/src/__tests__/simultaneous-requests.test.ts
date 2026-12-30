@@ -79,7 +79,7 @@ describe('simultaneous requests', () => {
     expect(statuses(results)).toEqual([201, 201]);
   });
 
-  it('returns 409 for a second record with the same ID', async () => {
+  it('stores one record when two requests use the same ID', async () => {
     const id = randomUUID();
     const events = `/v1/fixtures/${club.fixtureId}/performance-events`;
     const event = { id, playerId: club.playerId, eventCode: 'try' };
@@ -100,7 +100,8 @@ describe('simultaneous requests', () => {
       'player_availability',
       twice(() => send('PUT', `/v1/players/${club.playerId}/availability`, availability)),
     );
-    expect(statuses(results)).toEqual([200, 409]);
+    // A PUT for an existing ID updates it, so the second request succeeds as it would have a moment later.
+    expect(statuses(results)).toEqual([200, 200]);
     expect(await count('player_availability', 'id', id)).toBe(1);
   });
 
@@ -151,7 +152,7 @@ describe('simultaneous requests', () => {
         ['assessments', 'assessment.submit', assessment({ id: randomUUID() })],
         ['match_performance_events', 'match.event', { id: randomUUID(), fixtureId: club.fixtureId, playerId: club.playerId, eventCode: 'try' }],
         ['match_performance_events', 'match.event.reversal', { id: randomUUID(), reversesServerId: eventId }],
-        ['player_availability', 'availability.upsert', { id: randomUUID(), playerId: club.playerId, status: 'available', effectiveOn: '2026-12-01' }],
+        ['player_availability', 'availability.upsert', { id: randomUUID(), playerId, status: 'available', effectiveOn: '2026-12-01' }],
         ['injuries', 'injury.upsert', { id: randomUUID(), playerId: club.playerId, occurredOn: '2026-12-01', severity: 'minor' }],
         ['training_attendance', 'attendance.upsert', { sessionId: club.sessionId, playerId, status: rows[0]!.code }],
       ];

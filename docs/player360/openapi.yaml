@@ -2678,11 +2678,13 @@ components:
           description: attendance.upsert, assessment.submit, evaluation.submit, match.event, match.event.reversal, availability.upsert, injury.upsert, or an unknown value that is rejected per item.
         occurredAt:
           type: string
+          description: When the recording was made on the phone. Orders edits by the same user. A future time counts as now.
         squadId:
           type: string
           format: uuid
         payload:
           type: object
+          description: For attendance.upsert, availability.upsert and injury.upsert, `expectedUpdatedAt` is the `updatedAt` of the record the user saw. Omitted or null means the user saw no record.
           additionalProperties: true
     SyncTransactionsResponse:
       type: object

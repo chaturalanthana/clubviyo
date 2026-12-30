@@ -198,7 +198,11 @@ class ProfileRepository @Inject constructor(
         val db = databaseProvider.currentOrNull() ?: error("Open a user/club database before recording work.")
         val player = db.playerCacheDao().get(playerId)
         val timezone = featureAccess.current().context?.club?.timezone
-        val latest = latestAvailability(playerId, player?.squadId)
+        // An unsent edit hides anything pulled after it, so a correction keeps the version that edit was based on.
+        val unsent = db.localAvailabilityDao().get(playerId)?.takeIf { it.pending }
+        val latest = if (unsent == null) latestAvailability(playerId, player?.squadId) else null
+        val serverId = if (unsent != null) unsent.serverId else latest?.id
+        val expectedUpdatedAt = if (unsent != null) unsent.expectedUpdatedAt else latest?.updatedAt
         val clientTransactionId = UUID.randomUUID().toString()
         val payload = json.encodeToJsonElement(
             AvailabilityUpsertPayload(
@@ -206,8 +210,8 @@ class ProfileRepository @Inject constructor(
                 status = status,
                 effectiveOn = clubToday(timezone),
                 notes = notes,
-                id = latest?.id,
-                expectedUpdatedAt = latest?.updatedAt,
+                id = serverId,
+                expectedUpdatedAt = expectedUpdatedAt,
             ),
         ).jsonObject
         db.withTransaction {
@@ -218,8 +222,8 @@ class ProfileRepository @Inject constructor(
                     status = status,
                     effectiveOn = clubToday(timezone),
                     notes = notes,
-                    serverId = latest?.id,
-                    expectedUpdatedAt = latest?.updatedAt,
+                    serverId = serverId,
+                    expectedUpdatedAt = expectedUpdatedAt,
                     clientTransactionId = clientTransactionId,
                     pending = true,
                     conflictJson = null,
@@ -249,6 +253,10 @@ class ProfileRepository @Inject constructor(
         val existing = injuryId?.let { id ->
             mergeInjuries(playerId, emptyList(), player?.squadId).firstOrNull { it.id == id }
         }
+        val unsent = injuryId?.let { id ->
+            db.localInjuryDao().forPlayer(playerId).filter { it.injuryId == id && it.pending }.maxByOrNull { it.updatedAtEpochMs }
+        }
+        val expectedUpdatedAt = if (unsent != null) unsent.expectedUpdatedAt else existing?.updatedAt
         val clientTransactionId = UUID.randomUUID().toString()
         val payload = json.encodeToJsonElement(
             InjuryUpsertPayload(
@@ -258,7 +266,7 @@ class ProfileRepository @Inject constructor(
                 severity = severity,
                 notes = notes,
                 status = status,
-                expectedUpdatedAt = existing?.updatedAt,
+                expectedUpdatedAt = expectedUpdatedAt,
             ),
         ).jsonObject
         db.withTransaction {
@@ -272,7 +280,7 @@ class ProfileRepository @Inject constructor(
                     severity = severity,
                     notes = notes,
                     status = status,
-                    expectedUpdatedAt = existing?.updatedAt,
+                    expectedUpdatedAt = expectedUpdatedAt,
                     pending = true,
                     conflictJson = null,
                     updatedAtEpochMs = System.currentTimeMillis(),
@@ -356,9 +364,13 @@ class ProfileRepository @Inject constructor(
         squadId: String?,
     ): List<AvailabilityHistoryDto> {
         val cached = cachedAvailability(playerId, squadId)
-        val history = if (remote.isNotEmpty()) remote else cached.map {
+        // The profile and the squad are downloaded separately, so either copy can be the newer one.
+        val history = (remote + cached.map {
             AvailabilityHistoryDto(it.id, it.status, it.effectiveOn, it.notes, updatedAt = it.updatedAt)
-        }
+        })
+            .groupBy { it.id }
+            .map { (_, copies) -> copies.maxBy { it.updatedAt.orEmpty() } }
+            .sortedByDescending { it.effectiveOn + it.updatedAt.orEmpty() }
         if (local == null) return history
         val overlay = AvailabilityHistoryDto(
             id = local.serverId ?: local.clientTransactionId,

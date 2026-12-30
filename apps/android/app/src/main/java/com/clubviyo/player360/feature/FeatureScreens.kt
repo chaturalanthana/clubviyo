@@ -94,6 +94,7 @@ fun AttendanceRoute(
 @Composable
 fun AttendanceSessionRoute(
     sessionId: String,
+    onOpenConflicts: () -> Unit,
     viewModel: AttendanceViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -105,6 +106,7 @@ fun AttendanceSessionRoute(
         onFocus = viewModel::focusPlayer,
         onMark = { playerId, status, remarks -> viewModel.mark(sessionId, playerId, status, remarks) },
         onMarkSelected = { status, remarks -> viewModel.markSelected(sessionId, status, remarks) },
+        onOpenConflicts = onOpenConflicts,
     )
 }
 
@@ -320,11 +322,7 @@ fun AttendanceSessionListScreen(
                 )
             }
         }
-        if (state.conflicts.isNotEmpty()) {
-            TextButton(onClick = onOpenConflicts, modifier = Modifier.testTag("attendance-conflicts")) {
-                Text("${state.conflicts.size} conflict(s) need a decision")
-            }
-        }
+        ConflictsButton(state.conflicts.size, onOpenConflicts)
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.sessions, key = { it.id }) { session ->
                 Player360Card(
@@ -354,6 +352,7 @@ fun AttendanceMarkScreen(
     onFocus: (String) -> Unit,
     onMark: (String, String, String?) -> Unit,
     onMarkSelected: (String, String?) -> Unit,
+    onOpenConflicts: () -> Unit,
 ) {
     var remarksByPlayer by remember { mutableStateOf(mapOf<String, String>()) }
     val focusedId = state.focusedPlayerId ?: state.selectedPlayerIds.singleOrNull()
@@ -370,6 +369,7 @@ fun AttendanceMarkScreen(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         CountLine(state.pendingCount)
+        ConflictsButton(state.rows.count { it.conflictJson != null }, onOpenConflicts)
         OutlinedTextField(
             value = remarks,
             onValueChange = { value ->
@@ -446,6 +446,14 @@ fun AttendanceMarkScreen(
 }
 
 @Composable
+private fun ConflictsButton(count: Int, onOpenConflicts: () -> Unit) {
+    if (count == 0) return
+    TextButton(onClick = onOpenConflicts, modifier = Modifier.testTag("attendance-conflicts")) {
+        Text("$count conflict(s) need a decision")
+    }
+}
+
+@Composable
 private fun CountLine(count: UnconfirmedCount) {
     val suffix = if (count.unconfirmed) " · unconfirmed" else ""
     Text(
@@ -496,6 +504,14 @@ private fun AttendancePlayerRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("status-${row.player.id}"),
                     )
+                    if (row.conflictJson != null) {
+                        Text(
+                            "Not saved. Another coach's mark is on the server: ${statusLabel(row.serverStatus, statuses)}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.testTag("conflict-${row.player.id}"),
+                        )
+                    }
                 }
             }
             if (canEdit && focused) {
