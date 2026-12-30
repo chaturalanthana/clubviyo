@@ -38,6 +38,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -56,6 +59,7 @@ import com.clubviyo.player360.navigation.Destinations
 @Composable
 fun Player360Root(viewModel: SessionViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val syncFailed by viewModel.syncFailed.collectAsStateWithLifecycle()
     val auth = state.auth
 
     when {
@@ -80,6 +84,7 @@ fun Player360Root(viewModel: SessionViewModel = hiltViewModel()) {
                 ?: auth.memberships.firstOrNull { it.tenantId == auth.tenantId }?.permissions
                 ?: auth.memberships.firstOrNull()?.permissions
                 ?: emptyList(),
+            syncFailed = syncFailed,
             onLogout = viewModel::requestLogout,
         )
     }
@@ -209,6 +214,7 @@ private fun HomeShell(
     displayName: String,
     clubName: String,
     permissions: List<String>,
+    syncFailed: Boolean,
     onLogout: () -> Unit,
 ) {
     val destinations = Destinations.visibleFeatures(permissions)
@@ -220,25 +226,28 @@ private fun HomeShell(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("Player 360")
-                        Text(
-                            listOf(displayName, clubName).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                    }
-                },
-                actions = {
-                    TextButton(onClick = onLogout) { Text("Sign out") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Navy900,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
-            )
+            Column {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text("Player 360")
+                            Text(
+                                listOf(displayName, clubName).filter { it.isNotBlank() }.joinToString(" · "),
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    },
+                    actions = {
+                        TextButton(onClick = onLogout) { Text("Sign out") }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = Navy900,
+                        titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                        actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                )
+                if (syncFailed) SyncFailedBanner()
+            }
         },
         bottomBar = {
             if (destinations.isNotEmpty()) {
@@ -311,6 +320,20 @@ private fun HomeShell(
             }
         }
     }
+}
+
+@Composable
+internal fun SyncFailedBanner() {
+    Text(
+        "Sync failed. Unsent recordings are kept on this phone.",
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.errorContainer)
+            .semantics { liveRegion = LiveRegionMode.Polite }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    )
 }
 
 private fun com.clubviyo.player360.navigation.AppDestination.icon(): ImageVector = when (route) {
