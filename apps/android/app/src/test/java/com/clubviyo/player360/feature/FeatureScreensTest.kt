@@ -8,6 +8,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -253,7 +254,7 @@ class FeatureScreensTest {
         compose.onNodeWithText("Skills").assertIsDisplayed()
         compose.onNodeWithTag("attendance-bulk").assertIsDisplayed()
         compose.onNodeWithText("Kasun Silva").assertIsDisplayed()
-        compose.onNodeWithText("Late").assertIsDisplayed()
+        compose.onNodeWithTag("status-player-4", useUnmergedTree = true).assertTextEquals("Late")
         compose.onNodeWithTag("mark-player-1-late").performClick()
         compose.onNodeWithTag("attendance-count").assertIsDisplayed()
         compose.onNodeWithText("Present · pending · On time").assertIsDisplayed()
