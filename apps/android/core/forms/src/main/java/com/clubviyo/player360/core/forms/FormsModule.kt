@@ -1,9 +1,11 @@
 package com.clubviyo.player360.core.forms
 
 /**
- * Placeholder for the metadata-driven form engine.
- * Rapid Assessment and other configurable forms land in a later milestone.
+ * Metadata-driven form engine used by Rapid Assessment and later by coach evaluations.
+ * Templates are built from a pinned template version plus the parameter, option and unit
+ * rows captured with that version.
  */
 object FormsModule {
-    const val STATUS: String = "Form engine is not implemented in the Android foundation."
+    const val STATUS: String = "Metadata form engine"
+    const val UPDATE_REQUIRED: String = FormEngine.UPDATE_REQUIRED
 }
