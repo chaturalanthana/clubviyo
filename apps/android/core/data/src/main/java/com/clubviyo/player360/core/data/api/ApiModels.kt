@@ -354,6 +354,23 @@ data class UpcomingFixtureDto(
     val kickoffAt: String,
     val homeAway: String = "home",
     val status: String = "scheduled",
+    val opponentId: String? = null,
+    val opponentName: String? = null,
+)
+
+@Serializable
+data class FixtureListItemDto(
+    val id: String,
+    val squadId: String? = null,
+    val opponentId: String? = null,
+    val homeAway: String = "home",
+    val kickoffAt: String,
+    val status: String = "scheduled",
+)
+
+@Serializable
+data class ItemsResponse<T>(
+    val items: List<T> = emptyList(),
 )
 
 @Serializable

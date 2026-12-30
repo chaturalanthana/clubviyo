@@ -33,6 +33,7 @@ data class DashboardUiState(
     val offlineAccess: OfflineAccess = OfflineAccess.FULL,
     val blockedReason: String? = null,
     val canViewMedical: Boolean = false,
+    val timeZone: String = "Asia/Colombo",
 )
 
 @HiltViewModel
@@ -88,6 +89,7 @@ class DashboardViewModel @Inject constructor(
                     offlineAccess = gate.offlineAccess,
                     blockedReason = if (dashboard == null) "No dashboard figures are cached for this squad yet." else null,
                     canViewMedical = gate.canReadMedical() && gate.can("medical.view"),
+                    timeZone = gate.context?.club?.timezone ?: "Asia/Colombo",
                 )
             }
         }
@@ -202,6 +204,8 @@ data class AttendanceUiState(
     val blockedReason: String? = null,
     val conflicts: List<AttendanceConflict> = emptyList(),
     val pendingCount: UnconfirmedCount = UnconfirmedCount(0, 0),
+    val timeZone: String = "Asia/Colombo",
+    val focusedPlayerId: String? = null,
 )
 
 @HiltViewModel
@@ -253,6 +257,7 @@ class AttendanceViewModel @Inject constructor(
                         sessions = entities.mapNotNull { row -> attendanceRepository.decodeSession(row.json) },
                         statuses = statuses,
                         canEdit = gate.can("training.edit"),
+                        timeZone = gate.context?.club?.timezone ?: "Asia/Colombo",
                         blockedReason = if (!gate.canReadCache() && entities.isEmpty()) {
                             "Session cache expired. You can still keep unsent recordings."
                         } else {
@@ -297,8 +302,19 @@ class AttendanceViewModel @Inject constructor(
         _state.update {
             val next = it.selectedPlayerIds.toMutableSet()
             if (!next.add(playerId)) next.remove(playerId)
-            it.copy(selectedPlayerIds = next)
+            it.copy(
+                selectedPlayerIds = next,
+                focusedPlayerId = when {
+                    playerId in next -> playerId
+                    next.size == 1 -> next.first()
+                    else -> next.firstOrNull()
+                },
+            )
         }
+    }
+
+    fun focusPlayer(playerId: String) {
+        _state.update { it.copy(focusedPlayerId = playerId) }
     }
 
     fun mark(sessionId: String, playerId: String, status: String, remarks: String?) {

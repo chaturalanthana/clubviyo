@@ -42,4 +42,10 @@ interface Player360Api {
 
     @GET("v1/coaching/dashboard")
     suspend fun coachingDashboard(@Query("squadId") squadId: String): Response<CoachingDashboardResponse>
+
+    @GET("v1/fixtures")
+    suspend fun fixtures(): Response<ItemsResponse<FixtureListItemDto>>
+
+    @GET("v1/opposition-teams")
+    suspend fun oppositionTeams(): Response<ListResponse<NamedRecordDto>>
 }

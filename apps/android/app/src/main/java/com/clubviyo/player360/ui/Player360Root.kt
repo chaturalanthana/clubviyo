@@ -219,6 +219,7 @@ private fun HomeShell(
     val current = backStack?.destination?.route ?: start
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {
@@ -242,7 +243,7 @@ private fun HomeShell(
         },
         bottomBar = {
             if (destinations.isNotEmpty()) {
-                NavigationBar {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
                     destinations.forEach { destination ->
                         NavigationBarItem(
                             selected = current == destination.route,
