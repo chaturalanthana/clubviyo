@@ -1,67 +1,86 @@
 # Player 360 known limitations
 
-Checked against route code, Zod schemas, the Android foundation, the ERP, and a seeded local API. Application code was not changed.
+Checked against route code, Zod schemas, the Android app, the ERP, and a seeded local API on current `main`. Application code was not changed.
 
-ERP configuration screens and Android feature screens are still being built. Those gaps are listed as pending.
+Hardening results below come from the hardening report for PR 14. Nothing in that pass, or in this docs pass, ran on a phone or emulator.
 
-## Confirmed bugs
+## What has not been tested
 
-### Recorder with create and without edit cannot undo
+- Nothing in this docs pass has run on a phone or emulator. App kill and reboot, SQLCipher on a device, and real performance are unproven.
+- Device tests are being run separately on an emulator. This document does not treat those runs as passed.
+- Scenario D on a device (offline match event after app kill and reboot) has no result here. The JVM check that an offline match event survives database close and reopen passed. The instrumented test compiled.
+- Scenario H on a device has no result here. The API replay check and the JVM duplicate-count check passed. The instrumented test compiled.
+- Scenarios A, B, C, E, G and I are not defined yet.
+- SQLCipher and Keystore wrapping are in the database provider and key manager. A live encrypted-file inspection on a phone was not run.
+- `FLAG_SECURE` is set on `MainActivity`, so screenshots are blocked in the app. A device screenshot attempt was not run.
+- Performance numbers in the hardening report were measured on a cloud VM with Robolectric and an in-memory Room database. They are not phone numbers.
+- A dedicated mid-session permission revoke on the phone was not run.
+- A real full disk was not filled. The storage-full path was a unit test of the save error.
+- Release signing was not done. The unsigned release APK was built. No signing key was created.
 
-`POST /v1/fixtures/:id/performance-events` requires `performance.create` (`apps/api/src/routes/performance.ts` lines 407–414). Undo requires `performance.edit` (`apps/api/src/routes/performance.ts` lines 420–427). Sync uses the same split: `match.event` at `apps/api/src/services/sync.ts` line 507, `match.event.reversal` at line 533.
+## Confirmed bugs and contract gaps
 
-The backfill grants `performance.create` from `players.edit` as well as from training/fixtures edit, and grants `performance.edit` only from training/fixtures edit (`apps/api/drizzle/0003_performance_engine.sql` lines 267–285 and 317–335). Custom membership grants replace role grants.
+### REST match events can omit the parameter
 
-Live check: a user with `players.view`, `fixtures.view`, `performance.view` and `performance.create` recorded a match event (`201`) and then received `403 Missing permission performance.edit.` on REST reverse. The same user applied sync `match.event` and received `rejected` / `FORBIDDEN` on `match.event.reversal`. Club admin reverse returned `201`.
+`POST /v1/fixtures/:id/performance-events` requires only `playerId` (`packages/shared/src/performance.ts` lines 203–213). The service stores the event even when both `parameterVersionId` and `eventCode` are missing (`apps/api/src/services/performance.ts` lines 552–598). Sync `match.event` requires one of those fields (`apps/api/src/services/sync.ts` lines 516–519).
 
-### Timestamp `since` pulls can miss a row committed during a pull
+Live check: a club-admin POST with only `playerId` returned `201`, with `eventCode` and `parameterVersionId` null and score `1.0000`.
 
-`changedSince` keeps a row only when `updatedAt` is strictly after `since` (`apps/api/src/services/sync.ts` lines 73–78). `pullConfig` and `pullSquad` read collections, then set `serverTime` / `nextCursor` to `new Date().toISOString()` (`apps/api/src/services/sync.ts` lines 180–182 and 348–350). The tenant transaction uses the default READ COMMITTED isolation (`apps/api/src/db/tenant-tx.ts` lines 9–16). Android stores that `nextCursor` as the next `since` (`apps/android/core/data/src/main/java/com/clubviyo/player360/core/data/sync/SyncEngine.kt` lines 113–145).
+### Player detail still returns photo bytes and documents
 
-Live check: a sport rename that committed while `GET /v1/sync/config` was in flight was absent from that response. The next pull with the returned `nextCursor` also returned empty sport upserts. A full pull without `since` still showed the new name. The same pattern applies to squad pulls.
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 873–877). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 890–918).
 
-`hasMore` is always `false`.
+Live check: player detail included both `photoData` and `documents`.
 
-## Report and contract mismatches
+### Option item PATCH does not validate UUIDs
 
-- `apps/android/README.md` line 36 still says `/v1/me/context` and `/v1/sync/*` are not on the current API. They are registered in `apps/api/src/app.ts` lines 334–335.
-- The original sync contract example used an opaque `nextCursor`. The updated contract and the code use ISO-8601 `serverTime`. Clients must send that timestamp as `since`.
-- The sync contract example option set is `attendance_status`. Seed creates `availability_status` and `rating_5` only (`apps/api/src/scripts/seed-performance.ts`).
-- Parameter pull rows omit `scoringMethod` and `scoringConfig`. Offline scoring cannot be reconstructed from the config pull alone.
-- `GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 863–868). It still returns medical and guardian fields, redacted without `medical.view`. Search matches `searchText`, which is the player name (`apps/api/src/services/club.ts` line 853 and 944).
-- `GET /v1/players/:id` still returns `photoData` and `documents` (`apps/api/src/services/club.ts` line 909).
-- `PUT /v1/training/:id/attendance` accepts only `present`, `absent` or `excused` (`packages/shared/src/domain.ts` lines 107–116). Sync `attendance.upsert` accepts any status string up to 40 characters (`packages/shared/src/sync.ts` lines 18–24).
-- REST `POST /v1/fixtures/:id/performance-events` does not require `parameterVersionId` or `eventCode` (`packages/shared/src/performance.ts` lines 203–213; `apps/api/src/services/performance.ts` lines 550–576). Sync `match.event` does (`apps/api/src/services/sync.ts` lines 509–512).
-- `PATCH /v1/option-sets/:id/items/:itemId` does not UUID-validate path params (`apps/api/src/routes/performance.ts` lines 200–211).
-- Coaching dashboard `squadId` is required in the service, not as a Zod query schema (`apps/api/src/services/performance.ts` lines 152–153).
+`PATCH /v1/option-sets/:id/items/:itemId` does not UUID-validate path params (`apps/api/src/routes/performance.ts` lines 200–211).
 
-## Android foundation gaps
+Live check: `PATCH /v1/option-sets/not-a-uuid/items/also-bad` returned `500` with code `INTERNAL`.
 
-These are current code facts. Feature screens are pending, so some of them will matter once those screens land.
+### Config pull omits scoring fields
 
-- `SyncEngine.pullConfig` replaces the cached config blob with the latest response instead of merging upserts (`SyncEngine.kt` lines 113–121).
-- `SyncEngine.pullSquad` writes only player upserts and purges only `players.ids` (`SyncEngine.kt` lines 124–144). Training, attendance, fixtures, match squad, availability and injuries from the squad pull are discarded.
-- Match events and assessments are not part of the squad pull.
-- `SessionViewModel.currentOfflineAccess` always evaluates with `last=null` (`apps/android/app/src/main/java/com/clubviyo/player360/ui/SessionViewModel.kt` lines 117–123), which yields `RECORDINGS_ONLY`.
-- `SyncEngine` stores server offline hours, then `currentOfflineAccess` evaluates with the default `OfflinePolicy()` of 72/24 (`SyncEngine.kt` lines 48–49 and 106–111).
-- Feature destinations in `Player360Root.kt` are placeholders.
+Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 143–159). Offline scoring cannot be reconstructed from the config pull alone.
 
-## ERP gaps (pending screens plus current defects)
+### Squad sport cannot be set from the ERP squad form
 
-- `apps/web/src/app.tsx` has no routes for sports, units, option sets, parameters, templates, targets, match squads or recorders.
-- Fixture Win/Lost still posts a 1-0 score (`apps/web/src/pages/rugby.tsx` lines 558–566).
-- Staff form has no `userId` field (`apps/web/src/pages/staff-form.tsx`). The API accepts `userId` on `staffSchema`.
-- No API updates `memberships.squad_scope`. Tests set it directly in the database.
-- `updateClubSettingsSchema` cannot set `offlineNormalHours`, `offlineMedicalHours` or `timeZone` (`packages/shared/src/master-data.ts` lines 130–144). Context still reads those columns, with defaults.
+The API accepts `sportId` on squad create and update (`packages/shared/src/domain.ts` lines 48–54; `apps/api/src/services/club.ts` lines 1120–1138). The ERP squad form sends name, age group, season and status only (`apps/web/src/pages/rugby.tsx` lines 364–411). The seeded Senior XV squad has `sportId` null. Match Day uses the squad sport when it is set, and otherwise the first active match template (`MatchDayRepository.kt` lines 363–367).
+
+### Club time zone cannot be updated
+
+`GET /v1/settings/club` returns `timeZone`. `updateClubSettingsSchema` does not accept `timeZone` (`packages/shared/src/master-data.ts` lines 132–148).
+
+Live check: `PATCH /v1/settings/club` with `{"timeZone":"UTC"}` returned `400` `VALIDATION_FAILED`.
+
+### Dashboard counts use fixed status codes
+
+Attendance rates count only status `present` (`apps/api/src/services/performance.ts` line 181; `apps/api/src/services/club.ts` lines 1830 and 2077). The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts` lines 196 and 223). A club can add other status codes. Those codes do not change these counts.
+
+### Other contract notes
+
+- `hasMore` is always `false` on config and squad pulls (`apps/api/src/services/sync.ts` lines 189 and 359).
+- Player search matches `searchText`, which is the player name.
+- Coaching dashboard `squadId` is required in the service, not as a Zod query schema (`apps/api/src/services/performance.ts` lines 153–154).
+- `GET /v1/players` still returns medical and guardian fields, redacted without `medical.view`.
+- Online attendance, availability and injury writes require an active option code. Sync also accepts a deactivated code that is still in the set.
+- The earlier undo gap and the earlier `since`-pull miss were fixed. A create-only recorder can undo their own event. A row committed during a pull is returned on the next pull.
+
+### Dashboard upcoming fixtures omit the opponent
+
+`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 236–244). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 436). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
+
+Live check: the dashboard payload for the seeded squad listed upcoming fixtures with no opponent fields. `GET /v1/fixtures` and `GET /v1/opposition-teams` both returned `200`.
 
 ## Setup limitations
 
-- Android `./gradlew :app:assembleDebug test lint` succeeded on the docs machine after earlier Gradle TLS failures while fetching Maven artifacts. No emulator login was run. API and ERP builds succeeded.
-- Seed does not create a training session, fixture, match squad or recorders.
-- `provisionTenant` does not seed performance examples.
+- Seed does not create a training session, fixture, match squad or recorders. This docs pass created a fixture through the API while checking the live contract.
+- `provisionTenant` seeds the default status option sets. The rugby performance examples are inserted only by `pnpm db:seed`.
+- The default release API URL is `https://api.clubviyo.local/` until `PLAYER360_API_BASE_URL` is set to a real HTTPS host.
+- No emulator was started in this docs pass, so on-device login was not run.
+- The first `./gradlew :app:assembleDebug test lint` on this machine failed in lint with an internal lint crash. A later `./gradlew lint` succeeded with 0 errors.
 
-## Pending work
+## Still open
 
-- ERP configuration screens listed in the plan.
-- Android feature screens: dashboard, attendance, registry, assessments, match day, profile, evaluations, injury and availability.
-- Hardening scenarios A–I, including offline match kill/reboot and duplicate prevention on an emulator.
+- Acceptance scenarios A, B, C, E, G and I still need definitions.
+- Device tests, including app kill and reboot, are being run separately on an emulator. Until those results are in, they stay unproven.
+- A release signing key and a real HTTPS API host are still needed before publishing.

@@ -12,10 +12,10 @@ info:
     JSON is camelCase. IDs are UUID strings. Timestamps are ISO-8601 UTC unless noted.
     Errors are `{ code, message, correlationId, fields? }`.
 
-    Android today calls the auth endpoints, `GET /v1/me/context`, and `/v1/sync/*`.
-    Coaching, recording and configuration endpoints are included because the planned
-    Android screens and ERP configuration screens depend on them. Those screens are
-    still pending.
+    Android calls auth, `GET /v1/me/context`, `/v1/sync/*`, the coaching dashboard,
+    fixtures, opposition teams, match squad, recorders, match events and player performance.
+    Photos are loaded from `GET /v1/players/:id/photo`.
+    ERP configuration screens call the configuration, settings and user endpoints.
 
     Permission checks use `hasPermission`, so `*.*`, `scope.*` and `*.action` grants match.
 servers:
@@ -189,6 +189,11 @@ paths:
         Upserts are rows whose `updatedAt` is strictly after `since`.
         `ids` is the complete current ID list for that collection.
         `nextCursor` is `serverTime` taken after the reads.
+        The pull takes a tenant advisory lock. Writes to synced tables take the same
+        lock and bump `updatedAt`, so a row committed during a pull is returned on
+        the next pull with the previous `nextCursor`.
+        `hasMore` is always `false`.
+        Parameter rows omit `scoringMethod` and `scoringConfig`.
       parameters:
         - $ref: '#/components/parameters/Since'
       responses:
@@ -212,6 +217,9 @@ paths:
         Player rows omit photo bytes, documents and guardian fields.
         `medicalNotes` is included only with `medical.view`.
         Injuries are empty lists without `medical.view`.
+        Match events and recorders are not included. Match Day loads those with
+        `GET /v1/fixtures/:id/performance-events` and `GET /v1/fixtures/:id/recorders`.
+        The pull takes the same tenant advisory lock as the config pull.
       parameters:
         - $ref: '#/components/parameters/UuidId'
         - $ref: '#/components/parameters/Since'
@@ -255,7 +263,10 @@ paths:
       tags: [Coaching]
       operationId: coachingDashboard
       summary: Server-calculated squad KPIs
-      description: Requires `performance.view`. `squadId` is required. Injury KPIs are null/empty without `medical.view`.
+      description: |
+        Requires `performance.view`. `squadId` is required. Injury KPIs are null/empty without `medical.view`.
+        Each upcoming fixture is `{ id, kickoffAt, homeAway, status }` and omits the opponent.
+        The Android dashboard fills the opponent from `GET /v1/fixtures` and `GET /v1/opposition-teams`.
       parameters:
         - name: squadId
           in: query
@@ -384,7 +395,7 @@ paths:
       tags: [Recording]
       operationId: upsertAvailability
       summary: Record player availability
-      description: Requires `performance.edit`.
+      description: Requires `performance.edit`. `status` must be an active code in the club `availability_status` option set.
       parameters:
         - $ref: '#/components/parameters/IdOrCode'
       requestBody:
@@ -457,7 +468,9 @@ paths:
       description: |
         Requires `training.edit`. Upserts each listed player and leaves other players' rows in place.
         If any listed row has `expectedUpdatedAt` that does not match, the whole PUT returns 409.
-        PUT status is limited to `present`, `absent` or `excused`. Sync `attendance.upsert` accepts any status string up to 40 characters.
+        `status` must be an active code in the club `attendance_status` option set.
+        Only the code `present` counts as attended in attendance rates.
+        Sync `attendance.upsert` also accepts a deactivated code that is still in that set.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -634,7 +647,11 @@ paths:
       tags: [Recording]
       operationId: reverseMatchEvent
       summary: Undo a match event by writing a reversal
-      description: Requires `performance.edit`. A user with `performance.create` and without `performance.edit` can record an event and then receive 403 on undo.
+      description: |
+        Requires `performance.create` or `performance.edit`.
+        A caller with `performance.edit` may reverse any event in squad scope.
+        A caller with only `performance.create` may reverse an event they recorded.
+        A reversal cannot be reversed. If recorders are assigned, the caller must be a recorder.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -771,7 +788,7 @@ paths:
       tags: [Configuration]
       operationId: listSports
       summary: List sports
-      description: Requires `config.view` or `performance.view` or `performance.administer`.
+      description: Requires `config.view` or `performance.view` or `performance.administer` or `injuries.view` or `injuries.edit` or `medical.view`.
       responses:
         '200':
           $ref: '#/components/responses/SportList'
@@ -935,7 +952,7 @@ paths:
       tags: [Configuration]
       operationId: listOptionSets
       summary: List option sets
-      description: Requires `config.view` or `performance.view` or `performance.administer`.
+      description: Requires `config.view` or `performance.view` or `performance.administer` or `injuries.view` or `injuries.edit` or `medical.view`.
       responses:
         '200':
           description: Option sets
@@ -1441,6 +1458,7 @@ paths:
       tags: [Registries]
       operationId: listOppositionTeams
       summary: List opposition teams
+      description: Requires `config.view` or `players.view` or `squads.view` or `training.view` or `fixtures.view` or `performance.view`. The Android dashboard uses this list to name upcoming opponents.
       parameters:
         - $ref: '#/components/parameters/Limit'
       responses:
@@ -1478,6 +1496,82 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+
+  /v1/settings/club:
+    get:
+      tags: [Configuration]
+      operationId: getClubSettings
+      summary: Club settings
+      description: Requires `config.view`. Includes `offlineNormalHours`, `offlineMedicalHours` and `timeZone`.
+      responses:
+        '200':
+          description: Settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClubSettings'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    patch:
+      tags: [Configuration]
+      operationId: updateClubSettings
+      summary: Update club settings
+      description: |
+        Requires `config.administer`.
+        `offlineNormalHours` and `offlineMedicalHours` are integers from 1 to 720.
+        Medical hours cannot be longer than normal hours.
+        `timeZone` is not accepted.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateClubSettingsRequest'
+      responses:
+        '200':
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClubSettings'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /v1/users/{id}:
+    patch:
+      tags: [Configuration]
+      operationId: updateUser
+      summary: Update a club user
+      description: Requires `users.administer`. Accepts `squadScope` of `all` or `assigned`.
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: User
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 components:
   securitySchemes:
     bearerAuth:
@@ -1999,6 +2093,7 @@ components:
         updatedAt:
           type: string
           nullable: true
+      description: scoringMethod and scoringConfig are omitted from the config pull.
     TemplateSync:
       type: object
       properties:
@@ -2510,7 +2605,9 @@ components:
                 format: uuid
               status:
                 type: string
-                enum: [present, absent, excused]
+                minLength: 1
+                maxLength: 80
+                description: Active code from the club attendance_status option set.
               remarks:
                 type: string
                 nullable: true
@@ -2704,7 +2801,9 @@ components:
           nullable: true
         status:
           type: string
-          enum: [open, cleared]
+          minLength: 1
+          maxLength: 80
+          description: Active code from the club injury_status option set. Defaults to open.
     InjuryUpdateRequest:
       type: object
       additionalProperties: false
@@ -3039,3 +3138,33 @@ components:
           type: object
           additionalProperties:
             type: string
+
+    ClubSettings:
+      type: object
+      additionalProperties: true
+      properties:
+        offlineNormalHours:
+          type: integer
+        offlineMedicalHours:
+          type: integer
+        timeZone:
+          type: string
+    UpdateClubSettingsRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        offlineNormalHours:
+          type: integer
+          minimum: 1
+          maximum: 720
+        offlineMedicalHours:
+          type: integer
+          minimum: 1
+          maximum: 720
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        squadScope:
+          type: string
+          enum: [all, assigned]

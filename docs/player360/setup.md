@@ -1,6 +1,6 @@
 # Player 360 local setup
 
-This guide records commands that succeeded on the docs machine against `main` at `ed1b0c4` (merged PRs 1–4). ERP configuration screens and Android feature screens are still pending, so this guide stops at API, ERP login, and the Android foundation build.
+This guide records commands that succeeded on the docs machine against `main` at `b3fba80` (merged PRs 5–9 and 11–14).
 
 Node 22+, pnpm 9.15 and JDK 17 or newer are required. The docs machine used JDK 21.
 
@@ -44,15 +44,16 @@ Seed is idempotent for the Colombo Rugby Club tenant. It creates:
 | Club login | `clubadmin@cluberp.local` / `ClubERP!club1` |
 | Platform login | `admin@cluberp.local` / `ClubERP!admin1` |
 | Club | Colombo Rugby Club |
-| Squad | Senior XV (`SQD-0001`) |
+| Squad | Senior XV (`SQD-0001`), with no sport assigned |
 | Player | Nimal Perera, jersey 10 (`PLY-0001`) |
 | Sport | Rugby (`rugby`) |
 | Units | `cm`, `kg`, `s`, `pts` |
-| Option sets | `availability_status` (`available`, `unavailable`, `injured`), `rating_5` |
+| Option sets | `attendance_status` (`present`, `absent`, `excused`), `availability_status` (`available`, `unavailable`, `injured`), `injury_status` (`open`, `cleared`), `rating_5` |
 | Parameters | `sprint_10m`, `coach_rating`, `try` |
 | Templates | `rapid_assess` (assessment), `match_events` (match) |
+| Opposition | Visitors |
 
-`provisionTenant` does not insert those performance examples. Only `pnpm db:seed` does. There is no seeded `attendance_status` option set. There is no seeded training session or fixture; create those through the API or ERP if a recording flow needs them.
+`provisionTenant` seeds the default status option sets. The rugby performance examples are inserted by `pnpm db:seed`. Seed does not create a training session, fixture, match squad or recorders. Create those through the API or ERP when a recording flow needs them.
 
 ## 3. API
 
@@ -85,8 +86,16 @@ curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
 curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
   http://127.0.0.1:3001/v1/sync/config
 curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
-  http://127.0.0.1:3001/v1/sports
+  http://127.0.0.1:3001/v1/settings/club
+curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
+  "http://127.0.0.1:3001/v1/coaching/dashboard?squadId=$SQUAD"
+curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
+  http://127.0.0.1:3001/v1/fixtures
+curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
+  http://127.0.0.1:3001/v1/opposition-teams
 ```
+
+Context returned offline hours 72 and 24, and the seeded squad with `sportId` null. Config included `attendance_status`, `availability_status`, `injury_status` and `rating_5`. The dashboard upcoming fixtures omitted the opponent. Opposition teams included Visitors.
 
 Production compile:
 
@@ -106,7 +115,9 @@ Open `http://localhost:5175`. On this machine Vite accepted `localhost` and refu
 pnpm --filter @cluberp/web build
 ```
 
-The ERP can sign in and use the existing rugby, users and named-registry screens. Screens for sports, units, option sets, parameters, templates, targets, match squads, recorders, staff login link and squad scope are **pending**. The Win/Lost buttons on fixtures still save a 1-0 score.
+The ERP can sign in and use the rugby screens, users, staff login link, squad scope, club offline hours, and the configuration screens for sports, units, option sets, parameters, templates and targets. Fixture match-squad and recorder setup is on the fixtures screen. The squad form does not set the squad sport.
+
+To set up a new sport, use those configuration screens in this order: sport, units, option sets, parameters linked to the sport, templates linked to the sport, then targets if needed. Assign the sport to the squad through the API, because the ERP squad form does not send `sportId`. Then sync the phone.
 
 ## 5. Android
 
@@ -126,20 +137,41 @@ sdk.dir=/path/to/Android/Sdk
 
 The debug API base URL is `http://10.0.2.2:3001/`. Seeded club login is the same as the ERP.
 
-The documented build is:
+The documented debug build is:
 
 ```bash
 cd apps/android
 ./gradlew :app:assembleDebug test lint
 ```
 
-That command succeeded on the docs machine after earlier attempts failed with `Unsupported or unrecognized SSL message` while fetching Maven artifacts. The successful run used JDK 21, `platforms;android-37.2` and `build-tools;36.0.0`. It produced `app/build/outputs/apk/debug/app-debug.apk`. Unit tests reported 11 tests, 0 failures. Lint completed. No emulator was started, so on-device login was not run.
+On this machine, `./gradlew :app:assembleDebug test` produced `app/build/outputs/apk/debug/app-debug.apk`. Unit tests reported 71 tests, 0 failures. The same command then failed because lint crashed internally. A later `./gradlew lint` succeeded with 0 errors and 38 warnings. No emulator was started, so on-device login was not run.
 
-`apps/android/README.md` still says `/v1/me/context` and `/v1/sync/*` are not on the current API. Those routes are on `main`.
+## 6. Unsigned release build
+
+```bash
+cd apps/android
+./gradlew :app:assembleRelease
+```
+
+To point the release build at a real API:
+
+```bash
+./gradlew :app:assembleRelease -PPLAYER360_API_BASE_URL=https://api.example.com/
+```
+
+The release URL must use HTTPS. If the property is omitted, the build uses `https://api.clubviyo.local/`. The unsigned APK path is `app/build/outputs/apk/release/app-release-unsigned.apk`.
+
+`./gradlew :app:assembleRelease` succeeded. The APK was 10,250,007 bytes, had no signing certificate entries, and contained `https://api.clubviyo.local/`.
+
+Before publishing, the owner still needs:
+
+- a release signing key and a signed APK or app bundle
+- the real HTTPS API host, passed as `PLAYER360_API_BASE_URL`
+
+Neither is in this repository. This docs pass did not create a signing key.
 
 ## What this setup does not cover
 
-- ERP Player 360 configuration screens: **pending**
-- Android dashboard, attendance, registry, assessments, match day and profile screens: **pending**
-- Hardening scenarios A–I: **pending**
-- Release signing and a physical device: not part of this docs pass
+- On-device or emulator login, app kill, reboot, SQLCipher inspection and real performance. Device tests are being run separately.
+- Acceptance scenarios A, B, C, E, G and I, which are not defined yet.
+- Release signing and a production API host.
