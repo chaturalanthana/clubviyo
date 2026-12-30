@@ -40,6 +40,7 @@ import type { DbTx } from '../db/types.js';
 import { Errors } from '../errors/app-error.js';
 import { isUniqueViolation, toClientError } from '../errors/client-error.js';
 import { newId } from '../lib/ids.js';
+import { logger } from '../lib/logger.js';
 import { assertSquadAccess, canViewMedical } from './access.js';
 import { saveInjuryInTx, upsertAttendanceRecord } from './club.js';
 import {
@@ -604,8 +605,11 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
 }
 
 function resultFromError(clientTransactionId: string, cause: unknown): SyncResult {
-  // Not a decision about this record, so fail the request and let the phone send it again.
-  if (isUniqueViolation(cause)) throw cause;
+  if (isUniqueViolation(cause)) {
+    // Not a decision about this record. The phone retries a 500 by itself, but not a 409.
+    logger.error({ err: cause, clientTransactionId }, 'Sync item still collides after a second try');
+    throw Errors.internal();
+  }
   const error = toClientError(cause);
   if (error) {
     if (error.code === 'CONFLICT') {

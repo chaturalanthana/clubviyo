@@ -77,7 +77,7 @@ Every message also says "Unsent recordings are kept on this phone." It clears af
 
 Unknown types are rejected per item. HTTP stays 200.
 
-The same transaction uploaded twice at the same moment is stored once, and both uploads get the original result. Two different transactions for the same record are answered as if one came after the other. If an item still collides after a second try, the whole upload returns `409`, nothing is stored for that item, and the phone keeps the batch in the outbox and sends it again.
+The same transaction uploaded twice at the same moment is stored once, and both uploads get the original result. Two different transactions for the same record are answered as if one came after the other. If an item still collides after a second try, the whole upload returns `500` and nothing is stored for that item. The phone keeps the batch in the outbox and retries it as a temporary server error.
 
 ## Undo permissions
 

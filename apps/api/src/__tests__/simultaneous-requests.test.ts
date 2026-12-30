@@ -191,5 +191,29 @@ describe('simultaneous requests', () => {
         expect(await count(table, 'id', applied.serverId!)).toBe(1);
       }
     });
+
+    it('answers 500 when an item keeps colliding, so the phone sends it again and nothing is lost', async () => {
+      const [first, blocked] = [randomUUID(), randomUUID()].map((id) => ({
+        clientTransactionId: randomUUID(),
+        type: 'assessment.submit',
+        payload: assessment({ id }),
+      })) as [SyncItem, SyncItem];
+      const batch = () => send('POST', '/v1/sync/transactions', { transactions: [first, blocked] });
+      await getPool().query(`
+        CREATE FUNCTION collide() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN RAISE unique_violation; END $$;
+        CREATE TRIGGER collide BEFORE INSERT ON assessments
+          FOR EACH ROW WHEN (NEW.id = '${String(blocked.payload.id)}') EXECUTE FUNCTION collide()`);
+      try {
+        expect(await batch()).toMatchObject({ status: 500, json: { code: 'INTERNAL' } });
+      } finally {
+        await getPool().query('DROP FUNCTION collide CASCADE');
+      }
+      expect(await count('client_transactions', 'client_transaction_id', blocked.clientTransactionId)).toBe(0);
+
+      const retried = await batch();
+      expect((retried.json?.results as SyncOutcome[]).map((result) => result.status)).toEqual(['duplicate', 'applied']);
+      for (const item of [first, blocked]) expect(await count('assessments', 'id', String(item.payload.id))).toBe(1);
+    });
   });
 });
