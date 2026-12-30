@@ -57,6 +57,13 @@ function rethrowDuplicateCode(error: unknown, message: string): never {
   throw error;
 }
 
+function rethrowDuplicateVersion(error: unknown, label: string): never {
+  if (isUniqueViolation(error)) {
+    throw Errors.conflict(`This ${label} was changed by someone else. Refresh and try again.`);
+  }
+  throw error;
+}
+
 export async function requireSport(tx: DbTx, tenantId: string, sportId: string | null | undefined) {
   if (!sportId) return;
   const [row] = await tx
@@ -529,7 +536,7 @@ export async function updateParameter(ctx: TenantContext, id: string, input: Upd
     }
     await writeAudit(tx, ctx, { action: 'update', entityType: 'parameters', entityId: id, entityLabel: input.name ?? current.name });
     return loadParameter(tx, ctx.tenantId, id);
-  });
+  }).catch((error: unknown) => rethrowDuplicateVersion(error, 'parameter'));
 }
 
 export async function deleteParameter(ctx: TenantContext, id: string) {
@@ -690,7 +697,7 @@ export async function updateTemplate(ctx: TenantContext, id: string, input: Upda
       await insertTemplateVersion(tx, ctx.tenantId, id, (current.version ?? 0) + 1, definition);
     }
     return loadTemplate(tx, ctx.tenantId, id);
-  });
+  }).catch((error: unknown) => rethrowDuplicateVersion(error, 'template'));
 }
 
 export async function deleteTemplate(ctx: TenantContext, id: string) {

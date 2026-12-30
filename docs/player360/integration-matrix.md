@@ -62,9 +62,11 @@ Do this in the ERP configuration screens, then sync the phone.
 
 Unknown types are rejected per item. HTTP stays 200.
 
+The same transaction uploaded twice at the same moment is stored once, and both uploads get the original result. Two different transactions for the same record are answered as if one came after the other. If an item still collides after a second try, the whole upload returns `409`, nothing is stored for that item, and the phone keeps the batch in the outbox and sends it again.
+
 ## Undo permissions
 
-Recording a match event requires `performance.create`. REST reverse requires `performance.create` or `performance.edit` (`apps/api/src/routes/performance.ts` lines 428–435). The service then allows `performance.edit`, or `performance.create` when the caller recorded the original event (`apps/api/src/services/performance.ts` lines 626–631). Sync `match.event.reversal` uses the same route-level split and then the same service rule (`apps/api/src/services/sync.ts` lines 544–574).
+Recording a match event requires `performance.create`. REST reverse requires `performance.create` or `performance.edit` (`apps/api/src/routes/performance.ts` lines 428–435). The service then allows `performance.edit`, or `performance.create` when the caller recorded the original event (`apps/api/src/services/performance.ts` lines 628–633). Sync `match.event.reversal` uses the same route-level split and then the same service rule (`apps/api/src/services/sync.ts` lines 544–574).
 
 Live check: a user with `players.view`, `fixtures.view`, `performance.view` and `performance.create` recorded a match event (`201`) and reversed that own event (`201`). The same user received `403` when reversing an event recorded by the club admin.
 
