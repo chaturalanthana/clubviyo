@@ -50,7 +50,7 @@ Do this in the ERP configuration screens, then sync the phone.
 
 ## When a sync request fails
 
-A sync only counts as successful when the context, config and squad pulls, the upload, and the squad pull after an attendance upload all succeed. Unsent recordings stay in the outbox in every case below.
+A sync only counts as successful when the context, config and squad pulls, the upload, and the squad pull after an attendance, availability or injury upload all succeed. Unsent recordings stay in the outbox in every case below.
 
 | Case | What the phone does | What the coach sees |
 | --- | --- | --- |
@@ -67,24 +67,42 @@ Every message also says "Unsent recordings are kept on this phone." It clears af
 
 | type | permission | notes |
 | --- | --- | --- |
-| `attendance.upsert` | `training.edit` | Conflict when `expectedUpdatedAt` or `occurredAt` loses to a newer server row with different status/remarks. Status must be in `attendance_status`. |
+| `attendance.upsert` | `training.edit` | See [Edit conflicts](#edit-conflicts). Status must be in `attendance_status`. |
 | `assessment.submit` | `performance.create` | Template kind must be `assessment`. |
 | `evaluation.submit` | `performance.create` | Template kind must be `evaluation`. |
 | `match.event` | `performance.create` plus recorder check | `parameterVersionId` or `eventCode` required. |
 | `match.event.reversal` | `performance.create` or `performance.edit`, plus recorder check | Service then allows `performance.edit`, or `performance.create` on the caller's own event. `reversesClientTransactionId` or `reversesServerId` required. |
-| `availability.upsert` | `performance.edit` | Status must be in `availability_status`. |
-| `injury.upsert` | `medical.edit` | Status must be in `injury_status`. |
+| `availability.upsert` | `performance.edit` | See [Edit conflicts](#edit-conflicts). Status must be in `availability_status`. |
+| `injury.upsert` | `medical.edit` | See [Edit conflicts](#edit-conflicts). Status must be in `injury_status`. |
 
 Unknown types are rejected per item. HTTP stays 200.
 
 The same transaction uploaded twice at the same moment is stored once, and both uploads get the original result. Two different transactions for the same record are answered as if one came after the other. If an item still collides after a second try, the whole upload returns `500` and nothing is stored for that item. The phone keeps the batch in the outbox and retries it as a temporary server error.
 
+## Edit conflicts
+
+These rules apply to `attendance.upsert`, `availability.upsert`, and `injury.upsert` with an `id`. An injury without an `id` is always a new record.
+
+`expectedUpdatedAt` is the `updatedAt` of the record the coach saw. Leaving it out, or sending `null`, means the coach saw no record. App versions from before these rules already send it this way, so their queued recordings follow the same rules.
+
+| Case | Result |
+| --- | --- |
+| Nobody else saved the record after the version the coach saw | `applied`. A coach's own edits never conflict with each other. |
+| Someone else saved it after that version, even if the coach has since edited it on another phone | `conflict`, with the server's record in `serverRecord`. Every edit the coach queued on the older version conflicts. Injury notes are left out of `serverRecord`. |
+| The coach saw no record, and someone else has saved one | `conflict`. For availability, any entry for the player counts. |
+| The same coach already saved a later edit, by `occurredAt`, from a second phone | `applied`, and the later edit stays. An `occurredAt` in the future counts as now. |
+| The record already has the same values | `applied`, and the record is not changed. |
+
+Edits for one club are checked and saved one at a time, so two first edits that arrive together cannot both be applied. The server keeps the last editor in `recorded_by` and the last version saved by anyone else in `other_edit_at` (`apps/api/src/services/edit-conflicts.ts`).
+
+A correction to an unsent recording keeps the `expectedUpdatedAt` of that recording, because the unsent value hides anything downloaded after it. The attendance session screen marks a player whose mark was not saved because of a conflict, and links to the conflict screen.
+
 ## Undo permissions
 
-Recording a match event requires `performance.create`. REST reverse requires `performance.create` or `performance.edit` (`apps/api/src/routes/performance.ts` lines 428–435). The service then allows `performance.edit`, or `performance.create` when the caller recorded the original event (`apps/api/src/services/performance.ts` lines 628–633). Sync `match.event.reversal` uses the same route-level split and then the same service rule (`apps/api/src/services/sync.ts` lines 544–574).
+Recording a match event requires `performance.create`. REST reverse requires `performance.create` or `performance.edit` (`apps/api/src/routes/performance.ts` lines 428–435). The service then allows `performance.edit`, or `performance.create` when the caller recorded the original event (`apps/api/src/services/performance.ts` lines 628–633). Sync `match.event.reversal` uses the same route-level split and then the same service rule (`apps/api/src/services/sync.ts` lines 539–571).
 
 Live check: a user with `players.view`, `fixtures.view`, `performance.view` and `performance.create` recorded a match event (`201`) and reversed that own event (`201`). The same user received `403` when reversing an event recorded by the club admin.
 
 ## Sync pull safety
 
-Config and squad pulls take `pg_advisory_xact_lock` for the tenant (`apps/api/src/services/sync.ts` lines 68–70, 93 and 231). Writes to the synced tables take the same lock and bump `updated_at` (`apps/api/drizzle/0005_sync_pull_safety.sql`). `changedSince` still keeps a row only when `updatedAt` is strictly after `since`. A row committed during a pull is returned on the next pull. `hasMore` is always `false`.
+Config and squad pulls take `pg_advisory_xact_lock` for the tenant (`apps/api/src/services/sync.ts` lines 91 and 230). Writes to the synced tables take the same lock and bump `updated_at` (`apps/api/drizzle/0005_sync_pull_safety.sql`). `changedSince` still keeps a row only when `updatedAt` is strictly after `since`. A row committed during a pull is returned on the next pull. `hasMore` is always `false`.

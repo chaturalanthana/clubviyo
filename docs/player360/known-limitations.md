@@ -22,7 +22,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 952–956). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 969–997).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 953–957). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 970–998).
 
 Live check: player detail included both `photoData` and `documents`.
 
@@ -42,7 +42,7 @@ References are checked before saving. If the referenced record is deleted betwee
 
 ### Config pull omits scoring fields
 
-Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 145–161). Offline scoring cannot be reconstructed from the config pull alone.
+Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 144–160). Offline scoring cannot be reconstructed from the config pull alone.
 
 ### Match Day needs a template that fits the squad's sport
 
@@ -66,9 +66,20 @@ Attendance uses the per-status `countsTowardAttendance` setting. Availability an
 
 The setting has no history. Turning a status on or off changes the rate for every mark already recorded with it. A mark whose code is no longer in the set uses the default for its code: `present` and `late` count, others do not.
 
+### Edit conflicts
+
+The rules are in the [integration matrix](integration-matrix.md#edit-conflicts). These limits remain:
+
+- When one coach edits on two phones, the later edit is chosen by the phones' clocks. A clock that runs behind can make a later edit count as the earlier one.
+- Marking the same value again does not count as a new edit.
+- For records saved before migration `0008_edit_conflicts.sql`, the server does not know who edited before. A coach's edit based on an older version of such a record is a conflict, even if only they edited it.
+- App versions from before this change still have two gaps the server cannot close. A correction recorded after downloading another coach's edit, but before uploading the coach's own, replaces that edit. The profile also keeps showing the coach's own synced availability after another coach changes it, so the next edit replaces a value the coach never saw. Updating the app fixes both.
+- `PUT /v1/training/:id/attendance` and `PUT /v1/players/:id/availability` still save without a conflict check when `expectedUpdatedAt` is left out.
+- An injury has no edit button in the app. Tapping a severity twice records two injuries.
+
 ### Other contract notes
 
-- `hasMore` is always `false` on config and squad pulls (`apps/api/src/services/sync.ts` lines 191 and 361).
+- `hasMore` is always `false` on config and squad pulls (`apps/api/src/services/sync.ts` lines 190 and 360).
 - Player search matches `searchText`, which is the player name.
 - Coaching dashboard `squadId` is checked in the service, not as a Zod query schema. A missing or malformed value returns `400`.
 - `GET /v1/players` still returns medical and guardian fields, redacted without `medical.view`.
@@ -103,7 +114,7 @@ Automated tests cover these parts. None of them runs on a phone.
 | --- | --- | --- |
 | A | `attendance-counts.test.ts`: Late sent through sync counts in both dashboards and the report. `AttendanceSyncTest`: Late marked offline counts before and after sync, and is sent once. | Airplane mode on a phone, then reconnect. |
 | B | `backend-safety.test.ts`, `backend-sync.test.ts`: medical data is redacted without `medical.view`. `FailureAndSecurityTest`: the cache is redacted after a revoke and the pending injury is kept. `OfflineAccessPolicyTest`, `OfflineWindowHardeningTest`: the medical window. | Revoke during a signed-in session, and the window expiring on a phone. |
-| C | `backend-sync.test.ts`: attendance and availability conflicts keep the other coach's row and return it. `AttendanceSyncTest`: another coach's later mark replaces a settled local mark. | Two phones, and choosing a side in the conflict screens. |
+| C | `edit-conflicts.test.ts`: own corrections, two coaches with and without an existing record, two first edits at the same moment, replays, and records and queued recordings from before the upgrade, for attendance, availability and injuries. `RealApiConflictTest`: the same with the app's sync engine and a running local API, plus one coach on two phones and recordings queued by the previous app version. It is skipped when no API runs on port 3001. `FeatureScreensTest`, `ProfileScreensTest`: the conflict is shown on the session and profile screens. | The fixed rules on two phones, and choosing a side in the conflict screens. |
 | D | `ScenarioAcceptanceTest`: the event survives a database close and reopen. | App kill and reboot. |
 | E | `attendance-counts.test.ts`: attendance, players, availability, injuries, sync, option sets, parameters and templates by ID. Also `backend-safety.test.ts`, `backend-engine.test.ts`, `backend-sync.test.ts` and `hardening.test.ts`. | None. The server enforces this. |
 | F | `hardening.test.ts`: setup through the API. `ScenarioAcceptanceTest`: cricket tiles from synced config. | Tiles on a phone. |

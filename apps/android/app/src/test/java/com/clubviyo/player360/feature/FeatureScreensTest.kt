@@ -248,6 +248,7 @@ class FeatureScreensTest {
                     onFocus = {},
                     onMark = { _, status, _ -> marked = status },
                     onMarkSelected = { _, _ -> },
+                    onOpenConflicts = {},
                 )
             }
         }
@@ -262,6 +263,45 @@ class FeatureScreensTest {
         compose.onNodeWithText("Wed 30 Dec 2026, 1:30 pm").assertIsDisplayed()
         assertEquals("late", marked)
         saveScreenshot("attendance-mark")
+    }
+
+    @Test
+    fun sessionScreenShowsAMarkThatWasNotSavedBecauseOfAConflict() {
+        var opened = false
+        compose.setContent {
+            Player360Theme {
+                AttendanceMarkScreen(
+                    state = AttendanceUiState(
+                        loading = false,
+                        rows = listOf(
+                            AttendanceRow(
+                                player = player,
+                                status = "absent",
+                                remarks = null,
+                                pending = false,
+                                conflictJson = """{"reason":"Attendance was updated by another coach.","serverRecord":{}}""",
+                                recordedBy = null,
+                                serverStatus = "late",
+                            ),
+                        ),
+                        statuses = listOf(OptionItemDto("absent", "absent", "Absent"), OptionItemDto("late", "late", "Late")),
+                        pendingCount = UnconfirmedCount(1, 0),
+                    ),
+                    sessionId = "session-1",
+                    onToggle = {},
+                    onFocus = {},
+                    onMark = { _, _, _ -> },
+                    onMarkSelected = { _, _ -> },
+                    onOpenConflicts = { opened = true },
+                )
+            }
+        }
+        compose.onNodeWithTag("status-player-1", useUnmergedTree = true).assertTextEquals("Absent")
+        compose.onNodeWithTag("conflict-player-1", useUnmergedTree = true)
+            .assertTextEquals("Not saved. Another coach's mark is on the server: Late.")
+        compose.onNodeWithText("1 conflict(s) need a decision").performClick()
+        assertEquals(true, opened)
+        saveScreenshot("attendance-session-conflict")
     }
 
     @Test

@@ -17,6 +17,7 @@ import com.clubviyo.player360.core.data.di.DataModule
 import com.clubviyo.player360.core.data.feature.AttendanceRepository
 import com.clubviyo.player360.core.data.feature.FeatureAccess
 import com.clubviyo.player360.core.data.profile.MedicalCache
+import com.clubviyo.player360.core.data.profile.ProfileRepository
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -24,7 +25,7 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
-/** The app's real sync engine and repository, with only the encrypted storage replaced. */
+/** The app's real sync engine and repositories, with only the encrypted storage replaced. */
 internal class SyncHarness(baseUrl: HttpUrl, client: OkHttpClient, session: SessionStore) {
     private val context = ApplicationProvider.getApplicationContext<Context>()
     private val provider = DatabaseProvider(context, DatabaseKeyManager(context))
@@ -37,6 +38,7 @@ internal class SyncHarness(baseUrl: HttpUrl, client: OkHttpClient, session: Sess
     val db = Room.inMemoryDatabaseBuilder(context, Player360Database::class.java).allowMainThreadQueries().build()
     val engine: SyncEngine
     val attendance: AttendanceRepository
+    val profile: ProfileRepository
 
     init {
         if (!WorkManager.isInitialized()) WorkManager.initialize(context, Configuration.Builder().build())
@@ -52,6 +54,14 @@ internal class SyncHarness(baseUrl: HttpUrl, client: OkHttpClient, session: Sess
             scheduler,
         )
         attendance = AttendanceRepository(provider, json, scheduler, access)
+        profile = ProfileRepository(
+            retrofit.create(Player360Api::class.java),
+            provider,
+            access,
+            MedicalCache(json),
+            json,
+            scheduler,
+        )
     }
 
     /** SQLCipher has no JVM library, so the provider is handed an unencrypted in-memory database. */

@@ -242,7 +242,7 @@ interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: OutboxEntity)
 
-    @Query("SELECT * FROM outbox WHERE status IN ('pending', 'in_flight') ORDER BY createdAtEpochMs ASC")
+    @Query("SELECT * FROM outbox WHERE status IN ('pending', 'in_flight') ORDER BY createdAtEpochMs ASC, rowid ASC")
     suspend fun pending(): List<OutboxEntity>
 
     @Query("SELECT * FROM outbox ORDER BY createdAtEpochMs DESC")

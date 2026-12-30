@@ -120,7 +120,7 @@ class SyncEngine @Inject constructor(
         var outcome = maxOf(pulled, pushed)
         if (pushed == Outcome.OK && pending.isNotEmpty()) {
             sessionStore.markServerCheck(System.currentTimeMillis())
-            outcome = maxOf(outcome, refreshPushedAttendance(db, pending))
+            outcome = maxOf(outcome, refreshPushed(db, pending))
         }
         return when (outcome) {
             Outcome.OK -> SyncRunResult.Success(pending.size)
@@ -295,10 +295,10 @@ class SyncEngine @Inject constructor(
         )
     }
 
-    /** The pull at the start of the run predates the push, so cached marks would lag what was just saved. */
-    private suspend fun refreshPushedAttendance(db: Player360Database, pushed: List<OutboxEntity>): Outcome =
+    /** The pull at the start of the run predates the push, so cached records would lag what was just saved. */
+    private suspend fun refreshPushed(db: Player360Database, pushed: List<OutboxEntity>): Outcome =
         pullEach(
-            pushed.filter { it.type == "attendance.upsert" }
+            pushed.filter { it.type in EDITABLE_TYPES }
                 .mapNotNull { it.squadId }
                 .distinct()
                 .map { id -> { pullSquad(db, id) } },
@@ -418,6 +418,7 @@ class SyncEngine @Inject constructor(
         }
         db.attendanceCacheDao().purgeOrphaned()
         db.localAttendanceDao().purgeSettled(squadId)
+        db.localAvailabilityDao().purgeSettled(squadId)
         storeSquadCollection(db, squadId, "fixtures", body.fixtures)
         storeSquadCollection(db, squadId, "matchSquad", body.matchSquad)
         storeSquadCollection(db, squadId, "availability", body.availability)
@@ -507,6 +508,7 @@ class SyncEngine @Inject constructor(
 
     companion object {
         private const val TAG = "Player360Sync"
+        private val EDITABLE_TYPES = setOf("attendance.upsert", "availability.upsert", "injury.upsert")
         const val KEY_CONFIG_CURSOR = "configCursor"
         const val KEY_SQUAD_CURSOR_PREFIX = "squadCursor:"
         const val KEY_POLICY_NORMAL = "offline.normalHours"

@@ -5,7 +5,8 @@ const WAITING = `SELECT count(*)::int AS waiting FROM pg_stat_activity
 
 /**
  * Makes requests overlap every time: `table` accepts reads but no writes until every request is waiting on a lock,
- * so each request has finished its checks before any of them can save.
+ * so no request can save before all of them have started. Edits that take the club's sync lock wait for it before their
+ * checks; other requests have finished their checks.
  */
 export async function runTogether<T>(table: string, requests: Array<() => Promise<T>>): Promise<T[]> {
   const holder = await getPool().connect();

@@ -10,6 +10,7 @@ import {
   timestamp,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { users } from './users.js';
 import { tenants } from './tenants.js';
 import {
   ageGroups,
@@ -228,6 +229,7 @@ export const trainingAttendance = pgTable(
     remarks: text('remarks'),
     recordedBy: uuid('recorded_by'),
     recordedAt: timestamp('recorded_at', { withTimezone: true }),
+    otherEditAt: timestamp('other_edit_at', { withTimezone: true }),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.playerId] })],
@@ -249,6 +251,9 @@ export const injuries = pgTable(
     expectedReturnOn: date('expected_return_on'),
     notes: text('notes'),
     status: text('status').notNull().default('open'),
+    recordedBy: uuid('recorded_by').references(() => users.id),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }),
+    otherEditAt: timestamp('other_edit_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

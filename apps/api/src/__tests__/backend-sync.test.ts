@@ -669,11 +669,11 @@ describe('backend sync', () => {
   it('returns availability conflict details and updatedAt on player performance', async () => {
     const created = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
       transactions: [
-        tx('availability.upsert', {
-          playerId: clubA.playerCId,
-          status: 'available',
-          effectiveOn: '2026-12-30',
-        }),
+        tx(
+          'availability.upsert',
+          { playerId: clubA.playerCId, status: 'available', effectiveOn: '2026-12-30' },
+          { occurredAt: new Date().toISOString() },
+        ),
       ],
     });
     const createdResult = ((created.json?.results ?? []) as Array<{ status: string; serverId: string }>)[0]!;
@@ -685,7 +685,7 @@ describe('backend sync', () => {
     const row = availability.find((item) => item.id === createdResult.serverId);
     expect(row?.updatedAt).toEqual(expect.any(String));
 
-    const conflict = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+    const conflict = await api(coachToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
       transactions: [
         tx('availability.upsert', {
           id: createdResult.serverId,

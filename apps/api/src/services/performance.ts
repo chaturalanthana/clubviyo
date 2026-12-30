@@ -30,6 +30,7 @@ import {
   canViewMedical,
   squadIdsForQuery,
 } from './access.js';
+import { editedBy, hasUnseenEdit, isSuperseded, lockTenantSync, queuedEdit } from './edit-conflicts.js';
 import { netMatchScore, scoreCapturedValue, scoreMatchEvent } from './scoring.js';
 import { assertStatusOption, attendanceRatePercent, loadAttendanceCounter } from './status-options.js';
 
@@ -682,6 +683,18 @@ export async function upsertAvailability(
   return withTenantTransaction(ctx.tenantId, (tx) => upsertAvailabilityInTx(tx, ctx, playerId, input));
 }
 
+function availabilityConflict(row: typeof playerAvailability.$inferSelect) {
+  return Errors.conflict('Availability was updated by another coach.', {
+    id: row.id,
+    playerId: row.playerId,
+    status: row.status,
+    effectiveOn: row.effectiveOn,
+    notes: row.notes,
+    recordedAt: row.recordedAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  });
+}
+
 export async function upsertAvailabilityInTx(
   tx: DbTx,
   ctx: TenantContext,
@@ -693,76 +706,66 @@ export async function upsertAvailabilityInTx(
     notes?: string | null;
     expectedUpdatedAt?: string | null;
     allowInactiveStatus?: boolean;
+    /** Set for an edit queued on a phone. Without `expectedUpdatedAt`, the coach saw no availability. */
+    recordedAt?: string;
   },
 ) {
     const player = await requirePlayer(tx, ctx, playerId);
     await assertStatusOption(tx, ctx.tenantId, 'availability_status', input.status, Boolean(input.allowInactiveStatus));
-    if (input.id) {
-      const [existing] = await tx
-        .select()
-        .from(playerAvailability)
-        .where(eq(playerAvailability.id, input.id))
-        .limit(1);
-      if (existing) {
-        if (existing.tenantId !== ctx.tenantId || existing.playerId !== player.id) throw Errors.notFound('Availability not found.');
-        if (
-          input.expectedUpdatedAt &&
-          existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()
-        ) {
-          throw Errors.conflict('Availability was updated by another coach.', {
-            id: existing.id,
-            playerId: existing.playerId,
-            status: existing.status,
-            effectiveOn: existing.effectiveOn,
-            notes: existing.notes,
-            recordedAt: existing.recordedAt.toISOString(),
-            updatedAt: existing.updatedAt.toISOString(),
-          });
-        }
-        const [row] = await tx
-          .update(playerAvailability)
-          .set({
-            status: input.status,
-            effectiveOn: input.effectiveOn,
-            notes: input.notes ?? null,
-            recordedBy: ctx.userId,
-            recordedAt: new Date(),
-            updatedAt: new Date(),
-          })
-          .where(and(eq(playerAvailability.id, existing.id), eq(playerAvailability.tenantId, ctx.tenantId)))
-          .returning();
-        return row;
-      }
+    await lockTenantSync(tx, ctx.tenantId);
+    const [byId] = input.id
+      ? await tx.select().from(playerAvailability).where(eq(playerAvailability.id, input.id)).limit(1)
+      : [];
+    if (byId && (byId.tenantId !== ctx.tenantId || byId.playerId !== player.id)) {
+      throw Errors.notFound('Availability not found.');
+    }
+    const history = await tx
+      .select()
+      .from(playerAvailability)
+      .where(and(eq(playerAvailability.playerId, player.id), eq(playerAvailability.tenantId, ctx.tenantId)))
+      .orderBy(desc(playerAvailability.effectiveOn), desc(playerAvailability.recordedAt));
+    const latest = history[0];
+    let target = byId;
+    let recordedAt = new Date();
+    if (input.recordedAt) {
+      const edit = queuedEdit(ctx.userId, input.expectedUpdatedAt, input.recordedAt);
+      recordedAt = edit.recordedAt;
+      const unchanged =
+        latest?.status === input.status &&
+        latest.effectiveOn === input.effectiveOn &&
+        latest.notes === (input.notes ?? null);
+      if (unchanged) return latest;
+      // The phone edits the latest entry it saw. An entry from someone else that ranks at or above it is news.
+      const unseen = [...(byId ? [byId] : []), ...history].find(
+        (row) => (!edit.seenAt || !byId || row.effectiveOn >= byId.effectiveOn) && hasUnseenEdit(row, edit),
+      );
+      if (unseen) throw availabilityConflict(unseen);
+      target ??= history.find((row) => row.effectiveOn === input.effectiveOn);
+      if (target && isSuperseded(target, edit)) return target;
     } else if (input.expectedUpdatedAt) {
-      const [latest] = await tx
-        .select()
-        .from(playerAvailability)
-        .where(and(eq(playerAvailability.playerId, player.id), eq(playerAvailability.tenantId, ctx.tenantId)))
-        .orderBy(desc(playerAvailability.effectiveOn), desc(playerAvailability.recordedAt))
-        .limit(1);
-      if (latest && latest.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()) {
-        throw Errors.conflict('Availability was updated by another coach.', {
-          id: latest.id,
-          playerId: latest.playerId,
-          status: latest.status,
-          effectiveOn: latest.effectiveOn,
-          notes: latest.notes,
-          recordedAt: latest.recordedAt.toISOString(),
-          updatedAt: latest.updatedAt.toISOString(),
-        });
+      const seen = input.id ? byId : latest;
+      if (seen && seen.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()) {
+        throw availabilityConflict(seen);
       }
     }
-    const id = input.id ?? newId();
+    const values = { status: input.status, effectiveOn: input.effectiveOn, notes: input.notes ?? null };
+    if (target) {
+      const [row] = await tx
+        .update(playerAvailability)
+        .set({ ...values, ...editedBy(ctx.userId, target, recordedAt), updatedAt: new Date() })
+        .where(and(eq(playerAvailability.id, target.id), eq(playerAvailability.tenantId, ctx.tenantId)))
+        .returning();
+      return row;
+    }
     const [row] = await tx
       .insert(playerAvailability)
       .values({
-        id,
+        id: input.id ?? newId(),
         tenantId: ctx.tenantId,
         playerId: player.id,
-        status: input.status,
-        effectiveOn: input.effectiveOn,
-        notes: input.notes ?? null,
+        ...values,
         recordedBy: ctx.userId,
+        recordedAt,
       })
       .returning();
     return row;
@@ -784,6 +787,7 @@ export async function addInjuryUpdateInTx(
   input: { id?: string; status?: string; notes?: string | null; recordedAt?: string },
 ) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
+    await lockTenantSync(tx, ctx.tenantId);
     const [injury] = await tx
       .select()
       .from(injuries)
@@ -803,7 +807,7 @@ export async function addInjuryUpdateInTx(
       await assertStatusOption(tx, ctx.tenantId, 'injury_status', input.status, false);
       await tx
         .update(injuries)
-        .set({ status: input.status, updatedAt: new Date() })
+        .set({ status: input.status, ...editedBy(ctx.userId, injury, new Date()), updatedAt: new Date() })
         .where(and(eq(injuries.id, injuryId), eq(injuries.tenantId, ctx.tenantId)));
     }
     const [row] = await tx

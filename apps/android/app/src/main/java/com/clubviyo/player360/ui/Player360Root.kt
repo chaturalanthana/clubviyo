@@ -291,7 +291,10 @@ private fun HomeShell(
             }
             composable(Destinations.ATTENDANCE_SESSION) { entry ->
                 val sessionId = entry.arguments?.getString("sessionId").orEmpty()
-                com.clubviyo.player360.feature.AttendanceSessionRoute(sessionId)
+                com.clubviyo.player360.feature.AttendanceSessionRoute(
+                    sessionId = sessionId,
+                    onOpenConflicts = { navController.navigate(Destinations.ATTENDANCE_CONFLICT) },
+                )
             }
             composable(Destinations.ATTENDANCE_CONFLICT) {
                 com.clubviyo.player360.feature.AttendanceConflictRoute()

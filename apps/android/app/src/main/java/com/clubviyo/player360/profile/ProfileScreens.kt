@@ -271,6 +271,7 @@ fun PlayerProfileScreen(
             }
             snapshot.availabilityConflict?.let { conflict ->
                 Text(conflictReason(conflict), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("availability-conflict"))
+                conflictServerStatus(conflict)?.let { Text("On the server: $it", modifier = Modifier.testTag("availability-conflict-server")) }
                 Row {
                     TextButton(onClick = onKeepServerAvailability) { Text("Keep server") }
                     TextButton(onClick = onRetryAvailability) { Text("Retry mine") }
@@ -376,6 +377,10 @@ private fun AssessmentTrend(snapshot: ProfileSnapshot) {
         modifier = Modifier.fillMaxWidth().height(180.dp).testTag("assessment-trend"),
     )
 }
+
+private fun conflictServerStatus(conflictJson: String): String? = runCatching {
+    Json.parseToJsonElement(conflictJson).jsonObject["serverRecord"]?.jsonObject?.get("status")?.jsonPrimitive?.content
+}.getOrNull()
 
 private fun conflictReason(conflictJson: String): String {
     val reason = runCatching {

@@ -43,6 +43,7 @@ import { newId } from '../lib/ids.js';
 import { logger } from '../lib/logger.js';
 import { assertSquadAccess, canViewMedical } from './access.js';
 import { saveInjuryInTx, upsertAttendanceRecord } from './club.js';
+import { lockTenantSync } from './edit-conflicts.js';
 import {
   reverseMatchEventInTx,
   submitAssessmentInTx,
@@ -64,10 +65,6 @@ type SyncResult = {
 function iso(value: Date | string | null | undefined): string | null {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
-}
-
-async function lockTenantSync(tx: DbTx, tenantId: string) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId}::text, 360360))`);
 }
 
 function parseSince(since: string | undefined): Date | null {
@@ -458,6 +455,7 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
   if (occurredAt !== undefined && !timestampSchema.safeParse(occurredAt).success) {
     throw Errors.validation('occurredAt must be a valid date and time.', { occurredAt: 'Invalid.' });
   }
+  const recordedAt = occurredAt ?? new Date().toISOString();
   switch (item.type) {
     case 'attendance.upsert': {
       requireItemPermission(ctx, 'training.edit');
@@ -475,7 +473,7 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
         allowInactiveStatus: true,
         remarks: payload.remarks,
         expectedUpdatedAt: payload.expectedUpdatedAt,
-        recordedAt: occurredAt ?? null,
+        recordedAt,
       });
       if (result.outcome === 'conflict') {
         return {
@@ -574,7 +572,11 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
     case 'availability.upsert': {
       requireItemPermission(ctx, 'performance.edit');
       const payload = parsePayload(availabilityUpsertPayloadSchema, item.payload);
-      const row = await upsertAvailabilityInTx(tx, ctx, payload.playerId, { ...payload, allowInactiveStatus: true });
+      const row = await upsertAvailabilityInTx(tx, ctx, payload.playerId, {
+        ...payload,
+        allowInactiveStatus: true,
+        recordedAt,
+      });
       return { clientTransactionId: item.clientTransactionId, status: 'applied', serverId: row!.id };
     }
     case 'injury.upsert': {
@@ -593,9 +595,12 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
           status: payload.status,
         },
         payload.id,
-        payload.expectedUpdatedAt,
-        true,
-        true,
+        {
+          expectedUpdatedAt: payload.expectedUpdatedAt,
+          recordedAt,
+          createIfMissing: true,
+          allowInactiveStatus: true,
+        },
       );
       return { clientTransactionId: item.clientTransactionId, status: 'applied', serverId: row!.id };
     }
