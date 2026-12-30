@@ -168,6 +168,7 @@ class FeatureScreensTest {
 
     @Test
     fun registrySearchFiltersCachedPlayers() {
+        var openedPlayer: String? = null
         compose.setContent {
             var query by remember { mutableStateOf("") }
             val visible = squadPlayers.filter {
@@ -186,12 +187,15 @@ class FeatureScreensTest {
                     onSquad = {},
                     onStatus = {},
                     onPosition = {},
+                    onOpenPlayer = { openedPlayer = it },
                 )
             }
         }
         compose.onNodeWithText("Nimal Perera").assertIsDisplayed()
         compose.onNodeWithText("Kasun Silva").assertIsDisplayed()
         saveScreenshot("registry")
+        compose.onNodeWithTag("registry-player-player-1").performClick()
+        assertEquals("player-1", openedPlayer)
         compose.onNodeWithTag("registry-search").performTextInput("Nimal")
         compose.onNodeWithText("Nimal Perera").assertIsDisplayed()
     }
@@ -215,6 +219,7 @@ class FeatureScreensTest {
                                 0 -> "present"
                                 1 -> "absent"
                                 2 -> "excused"
+                                3 -> "late"
                                 else -> null
                             }
                             AttendanceRow(
@@ -230,6 +235,7 @@ class FeatureScreensTest {
                             OptionItemDto("present", "present", "Present"),
                             OptionItemDto("absent", "absent", "Absent"),
                             OptionItemDto("excused", "excused", "Excused"),
+                            OptionItemDto("late", "late", "Late"),
                         ),
                         canEdit = true,
                         pendingCount = UnconfirmedCount(0, 1),
@@ -247,12 +253,13 @@ class FeatureScreensTest {
         compose.onNodeWithText("Skills").assertIsDisplayed()
         compose.onNodeWithTag("attendance-bulk").assertIsDisplayed()
         compose.onNodeWithText("Kasun Silva").assertIsDisplayed()
-        compose.onNodeWithTag("mark-player-1-absent").performClick()
+        compose.onNodeWithText("Late").assertIsDisplayed()
+        compose.onNodeWithTag("mark-player-1-late").performClick()
         compose.onNodeWithTag("attendance-count").assertIsDisplayed()
         compose.onNodeWithText("Present · pending · On time").assertIsDisplayed()
         compose.onNodeWithText("Remarks for Nimal Perera").assertIsDisplayed()
         compose.onNodeWithText("Wed 30 Dec 2026, 1:30 pm").assertIsDisplayed()
-        assertEquals("absent", marked)
+        assertEquals("late", marked)
         saveScreenshot("attendance-mark")
     }
 

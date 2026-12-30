@@ -48,4 +48,7 @@ interface Player360Api {
 
     @GET("v1/opposition-teams")
     suspend fun oppositionTeams(): Response<ListResponse<NamedRecordDto>>
+
+    @GET("v1/players/{id}/performance")
+    suspend fun playerPerformance(@Path("id") playerId: String): Response<PlayerPerformanceResponse>
 }

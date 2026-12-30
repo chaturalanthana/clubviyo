@@ -151,6 +151,77 @@ class RealApiSyncIntegrationTest {
         assertTrue(tenantId.isNotBlank())
     }
 
+    @Test
+    fun customLateStatusDisplaysFromConfigAndSyncsWithoutCountingAsPresent() = runBlocking {
+        val admin = login("clubadmin@cluberp.local", "ClubERP!club1")
+        val context = get(admin, "/v1/me/context")
+        val squadId = context["squads"]!!.jsonArray.first().jsonObject["id"]!!.jsonPrimitive.content
+        val sets = get(admin, "/v1/option-sets")
+        val attendanceSet = sets["items"]!!.jsonArray.map { it.jsonObject }
+            .first { it["code"]!!.jsonPrimitive.content == "attendance_status" }
+        val attendanceSetId = attendanceSet["id"]!!.jsonPrimitive.content
+        val existingLate = attendanceSet["items"]?.jsonArray?.map { it.jsonObject }
+            ?.firstOrNull { it["code"]!!.jsonPrimitive.content == "late" }
+        if (existingLate == null) {
+            post(admin, "/v1/option-sets/$attendanceSetId/items", """{"code":"late","label":"Late"}""")
+        } else if (existingLate["status"]?.jsonPrimitive?.content == "inactive") {
+            patch(admin, "/v1/option-sets/$attendanceSetId/items/${existingLate["id"]!!.jsonPrimitive.content}", """{"status":"active"}""")
+        }
+
+        val config = get(admin, "/v1/sync/config")
+        val decoded = json.decodeFromString(SyncConfigResponse.serializer(), config.toString())
+        val late = decoded.optionSets.upserts
+            .first { it.code == "attendance_status" }
+            .items
+            .first { it.code == "late" }
+        assertEquals("Late", late.label)
+
+        val player = post(
+            admin,
+            "/v1/players",
+            """{"firstName":"Late","lastName":"Check","squadId":"$squadId","jerseyNumber":"19"}""",
+        )
+        val playerId = player["id"]!!.jsonPrimitive.content
+        val session = post(
+            admin,
+            "/v1/training",
+            """{"squadId":"$squadId","startsAt":"2026-12-30T09:00:00.000Z","notes":"Late status"}""",
+        )
+        val sessionId = session["id"]!!.jsonPrimitive.content
+        val before = get(admin, "/v1/coaching/dashboard?squadId=$squadId")
+        val rateBefore = before["attendanceRate"]!!.jsonPrimitive.content.toInt()
+
+        val tx = UUID.randomUUID().toString()
+        val applied = post(
+            admin,
+            "/v1/sync/transactions",
+            """
+            {"transactions":[{
+              "clientTransactionId":"$tx",
+              "type":"attendance.upsert",
+              "occurredAt":"2026-12-30T09:05:00.000Z",
+              "squadId":"$squadId",
+              "payload":{"sessionId":"$sessionId","playerId":"$playerId","status":"late","remarks":"Arrived late"}
+            }]}
+            """.trimIndent(),
+        )
+        assertEquals("applied", applied["results"]!!.jsonArray.first().jsonObject["status"]!!.jsonPrimitive.content)
+
+        val pull = get(admin, "/v1/sync/squads/$squadId")
+        val mark = pull["attendance"]!!.jsonObject["upserts"]!!.jsonArray
+            .map { it.jsonObject }
+            .first { it["playerId"]!!.jsonPrimitive.content == playerId && it["sessionId"]!!.jsonPrimitive.content == sessionId }
+        assertEquals("late", mark["status"]!!.jsonPrimitive.content)
+
+        val after = get(admin, "/v1/coaching/dashboard?squadId=$squadId")
+        val decodedDashboard = json.decodeFromString(CoachingDashboardResponse.serializer(), after.toString())
+        assertTrue(decodedDashboard.attendanceRate <= rateBefore)
+        val present = pull["attendance"]!!.jsonObject["upserts"]!!.jsonArray
+            .map { it.jsonObject }
+            .count { it["sessionId"]!!.jsonPrimitive.content == sessionId && it["status"]!!.jsonPrimitive.content == "present" }
+        assertEquals(0, present)
+    }
+
     private data class Session(val token: String, val tenantId: String)
 
     private fun login(email: String, password: String): Session {

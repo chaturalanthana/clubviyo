@@ -41,6 +41,9 @@ interface PlayerCacheDao {
     @Query("SELECT * FROM cached_players WHERE squadId = :squadId")
     suspend fun forSquad(squadId: String): List<CachedPlayerEntity>
 
+    @Query("SELECT * FROM cached_players WHERE id = :id")
+    suspend fun get(id: String): CachedPlayerEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(rows: List<CachedPlayerEntity>)
 
@@ -67,6 +70,18 @@ interface ConfigCacheDao {
 
     @Query("SELECT * FROM cached_config WHERE collection = :collection")
     fun observe(collection: String): Flow<CachedConfigEntity?>
+
+    @Query("SELECT * FROM cached_config WHERE collection LIKE :prefix || '%'")
+    suspend fun listPrefix(prefix: String): List<CachedConfigEntity>
+
+    @Query("SELECT * FROM cached_config WHERE collection LIKE :prefix || '%'")
+    fun observePrefix(prefix: String): Flow<List<CachedConfigEntity>>
+
+    @Query("DELETE FROM cached_config WHERE collection = :collection")
+    suspend fun delete(collection: String)
+
+    @Query("DELETE FROM cached_config WHERE collection LIKE :pattern")
+    suspend fun deleteLike(pattern: String)
 }
 
 @Dao
@@ -115,6 +130,9 @@ interface AttendanceCacheDao {
 
     @Query("SELECT * FROM cached_attendance WHERE sessionId = :sessionId AND playerId = :playerId LIMIT 1")
     suspend fun forPlayer(sessionId: String, playerId: String): CachedAttendanceEntity?
+
+    @Query("SELECT * FROM cached_attendance WHERE playerId = :playerId")
+    suspend fun historyForPlayer(playerId: String): List<CachedAttendanceEntity>
 }
 
 @Dao
@@ -179,9 +197,78 @@ interface OutboxDao {
     @Query("SELECT * FROM outbox WHERE clientTransactionId = :id")
     suspend fun get(id: String): OutboxEntity?
 
+    @Query("SELECT * FROM outbox WHERE type = :type ORDER BY createdAtEpochMs DESC")
+    suspend fun byType(type: String): List<OutboxEntity>
+
     @Query("UPDATE outbox SET status = :status, lastError = :error, serverResultJson = :result WHERE clientTransactionId = :id")
     suspend fun updateResult(id: String, status: String, error: String?, result: String?)
 
     @Query("UPDATE outbox SET status = 'pending' WHERE status = 'in_flight'")
     suspend fun resetInFlight()
+}
+
+@Dao
+interface PerformanceCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entity: CachedPerformanceEntity)
+
+    @Query("SELECT * FROM cached_performance WHERE playerId = :playerId")
+    suspend fun get(playerId: String): CachedPerformanceEntity?
+
+    @Query("SELECT * FROM cached_performance WHERE playerId = :playerId")
+    fun observe(playerId: String): Flow<CachedPerformanceEntity?>
+
+    @Query("SELECT * FROM cached_performance")
+    suspend fun all(): List<CachedPerformanceEntity>
+}
+
+@Dao
+interface LocalAvailabilityDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: LocalAvailabilityEntity)
+
+    @Query("SELECT * FROM local_availability WHERE playerId = :playerId")
+    suspend fun get(playerId: String): LocalAvailabilityEntity?
+
+    @Query("SELECT * FROM local_availability WHERE playerId = :playerId")
+    fun observe(playerId: String): Flow<LocalAvailabilityEntity?>
+
+    @Query("SELECT * FROM local_availability WHERE clientTransactionId = :id")
+    suspend fun byTransaction(id: String): LocalAvailabilityEntity?
+
+    @Query("UPDATE local_availability SET pending = 0, conflictJson = NULL WHERE clientTransactionId = :id")
+    suspend fun markSettled(id: String)
+
+    @Query("UPDATE local_availability SET pending = 0, conflictJson = :conflictJson WHERE clientTransactionId = :id")
+    suspend fun markConflict(id: String, conflictJson: String)
+
+    @Query("DELETE FROM local_availability WHERE playerId = :playerId")
+    suspend fun delete(playerId: String)
+}
+
+@Dao
+interface LocalInjuryDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: LocalInjuryEntity)
+
+    @Query("SELECT * FROM local_injuries WHERE playerId = :playerId")
+    fun observePlayer(playerId: String): Flow<List<LocalInjuryEntity>>
+
+    @Query("SELECT * FROM local_injuries WHERE playerId = :playerId")
+    suspend fun forPlayer(playerId: String): List<LocalInjuryEntity>
+
+    @Query("SELECT * FROM local_injuries WHERE clientTransactionId = :id")
+    suspend fun byTransaction(id: String): LocalInjuryEntity?
+
+    @Query("UPDATE local_injuries SET pending = 0, conflictJson = NULL WHERE clientTransactionId = :id")
+    suspend fun markSettled(id: String)
+
+    @Query("UPDATE local_injuries SET pending = 0, conflictJson = :conflictJson WHERE clientTransactionId = :id")
+    suspend fun markConflict(id: String, conflictJson: String)
+
+    @Query("DELETE FROM local_injuries WHERE clientTransactionId = :id")
+    suspend fun delete(id: String)
+
+    @Query("DELETE FROM local_injuries WHERE pending = 0")
+    suspend fun purgeSettled()
 }
