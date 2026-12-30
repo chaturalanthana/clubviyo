@@ -56,7 +56,10 @@ fun DashboardRoute(viewModel: DashboardViewModel = hiltViewModel()) {
 }
 
 @Composable
-fun RegistryRoute(viewModel: RegistryViewModel = hiltViewModel()) {
+fun RegistryRoute(
+    onOpenPlayer: (String) -> Unit = {},
+    viewModel: RegistryViewModel = hiltViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     RegistryScreen(
         state = state,
@@ -64,6 +67,7 @@ fun RegistryRoute(viewModel: RegistryViewModel = hiltViewModel()) {
         onSquad = viewModel::setSquad,
         onStatus = viewModel::setStatus,
         onPosition = viewModel::setPosition,
+        onOpenPlayer = onOpenPlayer,
     )
 }
 
@@ -182,6 +186,7 @@ fun RegistryScreen(
     onSquad: (String?) -> Unit,
     onStatus: (String?) -> Unit,
     onPosition: (String?) -> Unit,
+    onOpenPlayer: (String) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().padding(16.dp).testTag("registry-screen")) {
         Text("Player registry", style = MaterialTheme.typography.headlineMedium)
@@ -218,15 +223,15 @@ fun RegistryScreen(
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("registry-list")) {
             items(state.players, key = { it.id }) { player ->
-                PlayerRow(player, state.positions[player.positionId], state.photoUrl(player.id))
+                PlayerRow(player, state.positions[player.positionId], state.photoUrl(player.id), onOpenPlayer)
             }
         }
     }
 }
 
 @Composable
-private fun PlayerRow(player: PlayerSyncDto, position: String?, photoUrl: String) {
-    Card(Modifier.fillMaxWidth()) {
+private fun PlayerRow(player: PlayerSyncDto, position: String?, photoUrl: String, onOpenPlayer: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable { onOpenPlayer(player.id) }.testTag("registry-player-${player.id}")) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             AsyncImage(
                 model = photoUrl,

@@ -59,6 +59,7 @@ kotlin {
 }
 
 dependencies {
+    implementation(project(":core:forms"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.security.crypto)
     implementation(libs.kotlinx.coroutines.android)
