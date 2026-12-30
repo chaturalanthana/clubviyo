@@ -48,7 +48,7 @@ Seed is idempotent for the Colombo Rugby Club tenant. It creates:
 | Player | Nimal Perera, jersey 10 (`PLY-0001`) |
 | Sport | Rugby (`rugby`) |
 | Units | `cm`, `kg`, `s`, `pts` |
-| Option sets | `attendance_status` (`present` counts as attended; `absent` and `excused` do not), `availability_status` (`available`, `unavailable`, `injured`), `injury_status` (`open`, `cleared`), `rating_5` |
+| Option sets | `attendance_status` (`present` and `late` count as attended; `absent` and `excused` do not), `availability_status` (`available`, `unavailable`, `injured`), `injury_status` (`open`, `cleared`), `rating_5` |
 | Parameters | `sprint_10m`, `coach_rating`, `try` |
 | Templates | `rapid_assess` (assessment), `match_events` (match) |
 | Opposition | Visitors |
@@ -128,8 +128,9 @@ Open Option sets, then `attendance_status`. Each status has a "Counts as attende
 | `present`, `late` | Counts |
 | `absent`, `excused` and any other code | Does not count |
 
-- A new club gets `present`, `absent` and `excused`. `late` is not created automatically. Add an item with the code `late` and it counts unless you turn it off.
-- Migration `0006_attendance_counts.sql` turns the setting on for existing `present` and `late` items. It does not add a status to any club.
+- A new club gets `present`, `absent`, `excused` and `late`. To stop using Late, deactivate it. To keep it without counting it, turn the switch off.
+- Migration `0006_attendance_counts.sql` turns the setting on for existing `present` and `late` items.
+- Migration `0007_late_attendance_status.sql` adds an active `late` that counts, last in the list, to every existing club without one. A club that already has the code `late`, active or inactive, is not changed. The check uses the code, so a club that recorded lateness under another code gets `late` as well and can deactivate the one it does not want.
 - Rates are calculated when they are read, so a change also applies to marks already recorded. Phones use the new value after their next sync.
 - A deactivated status keeps its setting, so old marks keep counting the same way.
 

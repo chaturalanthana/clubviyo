@@ -16,6 +16,7 @@ const DEFAULT_STATUS_SETS = [
       { code: 'present', label: 'Present' },
       { code: 'absent', label: 'Absent' },
       { code: 'excused', label: 'Excused' },
+      { code: 'late', label: 'Late' },
     ],
   },
   {

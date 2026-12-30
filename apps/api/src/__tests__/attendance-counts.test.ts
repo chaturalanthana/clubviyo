@@ -11,7 +11,7 @@ import { TENANT_HEADER } from '@cluberp/shared';
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 type Json = Record<string, unknown>;
-type OptionItem = { id: string; code: string; status: string; countsTowardAttendance: boolean };
+type OptionItem = { id: string; code: string; label: string; sortOrder: number; status: string; countsTowardAttendance: boolean };
 type OptionSet = { id: string; code: string; items: OptionItem[] };
 type Club = {
   tenantId: string;
@@ -98,6 +98,7 @@ describe('attendance status setting', () => {
       'attendance_status.present': true,
       'attendance_status.absent': false,
       'attendance_status.excused': false,
+      'attendance_status.late': true,
       'availability_status.available': false,
       'availability_status.unavailable': false,
       'availability_status.injured': false,
@@ -108,9 +109,7 @@ describe('attendance status setting', () => {
 
   it('scenario A counts synced Late marks as attended everywhere, and follows the club setting', async () => {
     const set = await attendanceSet(clubA);
-    const late = await api(clubA, 'POST', `/v1/option-sets/${set.id}/items`, { code: 'late', label: 'Late' });
-    expect(late.status).toBe(201);
-    expect(late.json.countsTowardAttendance).toBe(true);
+    const late = set.items.find((row) => row.code === 'late')!;
     const partial = await api(clubA, 'POST', `/v1/option-sets/${set.id}/items`, { code: 'partial', label: 'Partial' });
     expect(partial.json.countsTowardAttendance).toBe(false);
 
@@ -126,8 +125,8 @@ describe('attendance status setting', () => {
     expect(await rates(clubA)).toEqual(same(50));
 
     const before = await api(clubA, 'GET', '/v1/sync/config');
-    const itemPath = (item: Json) => `/v1/option-sets/${set.id}/items/${String(item.id)}`;
-    const off = await api(clubA, 'PATCH', itemPath(late.json), { countsTowardAttendance: false });
+    const itemPath = (item: { id?: unknown }) => `/v1/option-sets/${set.id}/items/${String(item.id)}`;
+    const off = await api(clubA, 'PATCH', itemPath(late), { countsTowardAttendance: false });
     expect(off.json).toMatchObject({ code: 'late', status: 'active', countsTowardAttendance: false });
     expect(await rates(clubA)).toEqual(same(25));
 
@@ -137,28 +136,32 @@ describe('attendance status setting', () => {
     expect(pulled.map((row) => row.code)).toEqual(['attendance_status']);
     expect(pulled[0]!.items.find((row) => row.code === 'late')?.countsTowardAttendance).toBe(false);
 
-    await api(clubA, 'PATCH', itemPath(late.json), { countsTowardAttendance: true });
+    await api(clubA, 'PATCH', itemPath(late), { countsTowardAttendance: true });
     await api(clubA, 'PATCH', itemPath(partial.json), { countsTowardAttendance: true });
     expect(await rates(clubA)).toEqual(same(75));
 
-    const inactive = await api(clubA, 'PATCH', itemPath(late.json), { status: 'inactive' });
+    const inactive = await api(clubA, 'PATCH', itemPath(late), { status: 'inactive' });
     expect(inactive.json.countsTowardAttendance).toBe(true);
     expect(await rates(clubA)).toEqual(same(75));
   });
 
   it('keeps the setting when a set is saved without it and rejects it on other sets', async () => {
     const set = await attendanceSet(clubB);
-    const excused = set.items.find((row) => row.code === 'excused')!;
-    await api(clubB, 'PATCH', `/v1/option-sets/${set.id}/items/${excused.id}`, { countsTowardAttendance: true });
+    const itemPath = (code: string) => `/v1/option-sets/${set.id}/items/${set.items.find((row) => row.code === code)!.id}`;
+    await api(clubB, 'PATCH', itemPath('excused'), { countsTowardAttendance: true });
+    await api(clubB, 'PATCH', itemPath('late'), { code: 'tardy', countsTowardAttendance: false });
     const saved = await api(clubB, 'PATCH', `/v1/option-sets/${set.id}`, {
       name: 'Attendance',
-      items: set.items.map(({ id, code }) => ({ id, code, label: code })).concat([{ id: crypto.randomUUID(), code: 'late', label: 'Late' }]),
+      items: set.items
+        .map(({ id, code }) => (code === 'late' ? { id, code: 'tardy', label: 'Tardy' } : { id, code, label: code }))
+        .concat([{ id: crypto.randomUUID(), code: 'late', label: 'Late' }]),
     });
     expect(saved.status).toBe(200);
     expect(Object.fromEntries((saved.json.items as OptionItem[]).map((row) => [row.code, row.countsTowardAttendance]))).toEqual({
       present: true,
       absent: false,
       excused: true,
+      tardy: false,
       late: true,
     });
 
@@ -229,7 +232,7 @@ describe('attendance status setting', () => {
     expect(marks.json.items).toEqual([]);
   });
 
-  it('backfills existing clubs without adding a Late status, and resends the set to phones', async () => {
+  it('turns the setting on for existing present and late items, and resends the set to phones', async () => {
     const pool = new pg.Pool({ connectionString: embedded.connectionString });
     try {
       await pool.query('ALTER TABLE option_items DROP COLUMN counts_toward_attendance');
@@ -240,7 +243,7 @@ describe('attendance status setting', () => {
 
       const flags = (set: OptionSet) => Object.fromEntries(set.items.map((row) => [row.code, row.countsTowardAttendance]));
       expect(flags(await attendanceSet(clubA))).toEqual({ present: true, late: true, absent: false, excused: false, partial: false });
-      expect(flags(await attendanceSet(clubB))).toEqual({ present: true, absent: false, excused: false });
+      expect(flags(await attendanceSet(clubB))).toEqual({ present: true, absent: false, excused: false, tardy: false });
 
       const config = await api(clubB, 'GET', `/v1/sync/config?since=${encodeURIComponent(before)}`);
       expect((config.json.optionSets as { upserts: OptionSet[] }).upserts.map((row) => row.code)).toEqual(['attendance_status']);
@@ -248,6 +251,69 @@ describe('attendance status setting', () => {
       await pool.end();
     }
   });
+
+  it('adds Late to existing clubs that lack it, once, and leaves an existing Late alone', async () => {
+    const [missing, switchedOff, inactive, capitalised] = [
+      await seedClub('late-missing'),
+      await seedClub('late-off'),
+      await seedClub('late-inactive'),
+      await seedClub('late-capitalised'),
+    ];
+    const pool = new pg.Pool({ connectionString: embedded.connectionString });
+    const setLate = (club: Club, change: string) =>
+      pool.query(`UPDATE option_items SET ${change} WHERE tenant_id = $1 AND code = 'late'`, [club.tenantId]);
+    const { runMigrations } = await import('../db/migrate.js');
+    const migrateFrom0006 = async () => {
+      const latest = await pool.query(
+        `DELETE FROM public.__drizzle_migrations WHERE created_at = (SELECT max(created_at) FROM public.__drizzle_migrations)`,
+      );
+      expect(latest.rowCount).toBe(1);
+      await runMigrations(embedded.connectionString);
+    };
+    try {
+      await pool.query(`DELETE FROM option_items WHERE tenant_id = $1 AND code = 'late'`, [missing.tenantId]);
+      await pool.query(`UPDATE option_items SET sort_order = 7 WHERE tenant_id = $1 AND code = 'excused'`, [missing.tenantId]);
+      await setLate(switchedOff, `counts_toward_attendance = false, label = 'Came late'`);
+      await setLate(inactive, `status = 'inactive', counts_toward_attendance = false`);
+      await setLate(capitalised, `code = 'Late'`);
+      const untouched = async () => [await attendanceSet(switchedOff), await attendanceSet(inactive), await attendanceSet(capitalised)];
+      const untouchedBefore = await untouched();
+      const missingBefore = await attendanceSet(missing);
+      const before = new Date().toISOString();
+
+      await migrateFrom0006();
+
+      const added = await attendanceSet(missing);
+      expect(added.items.slice(0, -1)).toEqual(missingBefore.items);
+      expect(added.items.at(-1)).toMatchObject({
+        code: 'late',
+        label: 'Late',
+        sortOrder: 8,
+        status: 'active',
+        countsTowardAttendance: true,
+      });
+      expect(await untouched()).toEqual(untouchedBefore);
+
+      const since = encodeURIComponent(before);
+      const pulled = async (club: Club) =>
+        ((await api(club, 'GET', `/v1/sync/config?since=${since}`)).json.optionSets as { upserts: OptionSet[] }).upserts;
+      expect((await pulled(missing)).map((row) => row.items.map((item) => item.code))).toEqual([
+        ['present', 'absent', 'excused', 'late'],
+      ]);
+      expect(await pulled(switchedOff)).toEqual([]);
+
+      const [attended, absent] = missing.playerIds;
+      expect(await sync(missing, 'attendance.upsert', { sessionId: missing.sessionId, playerId: attended, status: 'late' })).toBe('applied');
+      expect(await sync(missing, 'attendance.upsert', { sessionId: missing.sessionId, playerId: absent, status: 'absent' })).toBe('applied');
+      expect(await rates(missing)).toEqual(same(50));
+
+      await migrateFrom0006();
+      expect(await attendanceSet(missing)).toEqual(added);
+      expect(await untouched()).toEqual(untouchedBefore);
+    } finally {
+      await pool.end();
+    }
+  }, 60_000);
 });
 
 async function seedClub(slug: string): Promise<Club> {
