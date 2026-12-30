@@ -13,6 +13,12 @@ interface SyncMetaDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(entity: SyncMetaEntity)
+
+    @Query("SELECT `key` FROM sync_meta WHERE `key` LIKE :prefix || '%'")
+    suspend fun keys(prefix: String): List<String>
+
+    @Query("DELETE FROM sync_meta WHERE `key` = :key")
+    suspend fun delete(key: String)
 }
 
 @Dao
@@ -181,6 +187,9 @@ interface DashboardCacheDao {
 
     @Query("SELECT * FROM cached_dashboard WHERE squadId = :squadId")
     fun observe(squadId: String): Flow<CachedDashboardEntity?>
+
+    @Query("DELETE FROM cached_dashboard WHERE squadId = :squadId")
+    suspend fun delete(squadId: String)
 }
 
 @Dao
@@ -268,6 +277,9 @@ interface PerformanceCacheDao {
 
     @Query("SELECT * FROM cached_performance")
     suspend fun all(): List<CachedPerformanceEntity>
+
+    @Query("DELETE FROM cached_performance WHERE playerId = :playerId")
+    suspend fun delete(playerId: String)
 }
 
 @Dao
@@ -289,6 +301,9 @@ interface LocalAvailabilityDao {
 
     @Query("UPDATE local_availability SET pending = 0, conflictJson = :conflictJson WHERE clientTransactionId = :id")
     suspend fun markConflict(id: String, conflictJson: String)
+
+    @Query("DELETE FROM local_availability WHERE squadId = :squadId AND pending = 0 AND conflictJson IS NULL")
+    suspend fun purgeSettled(squadId: String)
 
     @Query("DELETE FROM local_availability WHERE playerId = :playerId")
     suspend fun delete(playerId: String)
@@ -319,4 +334,7 @@ interface LocalInjuryDao {
 
     @Query("DELETE FROM local_injuries WHERE pending = 0")
     suspend fun purgeSettled()
+
+    @Query("DELETE FROM local_injuries WHERE squadId = :squadId AND pending = 0 AND conflictJson IS NULL")
+    suspend fun purgeSettledInSquad(squadId: String)
 }

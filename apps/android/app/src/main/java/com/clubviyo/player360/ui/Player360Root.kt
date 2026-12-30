@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -48,6 +49,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.clubviyo.player360.core.data.sync.SyncProblem
 import com.clubviyo.player360.core.designsystem.component.ClubViYoLogo
 import com.clubviyo.player360.core.designsystem.component.ClubViYoLogoStyle
 import com.clubviyo.player360.core.designsystem.component.PlaceholderScreen
@@ -59,7 +61,7 @@ import com.clubviyo.player360.navigation.Destinations
 @Composable
 fun Player360Root(viewModel: SessionViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val syncFailed by viewModel.syncFailed.collectAsStateWithLifecycle()
+    val syncProblem by viewModel.syncProblem.collectAsStateWithLifecycle()
     val auth = state.auth
 
     when {
@@ -84,7 +86,8 @@ fun Player360Root(viewModel: SessionViewModel = hiltViewModel()) {
                 ?: auth.memberships.firstOrNull { it.tenantId == auth.tenantId }?.permissions
                 ?: auth.memberships.firstOrNull()?.permissions
                 ?: emptyList(),
-            syncFailed = syncFailed,
+            syncProblem = syncProblem,
+            onSignInAgain = viewModel::confirmLogout,
             onLogout = viewModel::requestLogout,
         )
     }
@@ -214,7 +217,8 @@ private fun HomeShell(
     displayName: String,
     clubName: String,
     permissions: List<String>,
-    syncFailed: Boolean,
+    syncProblem: SyncProblem?,
+    onSignInAgain: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val destinations = Destinations.visibleFeatures(permissions)
@@ -246,7 +250,7 @@ private fun HomeShell(
                         actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
                     ),
                 )
-                if (syncFailed) SyncFailedBanner()
+                syncProblem?.let { SyncProblemBanner(it, onSignInAgain) }
             }
         },
         bottomBar = {
@@ -323,17 +327,30 @@ private fun HomeShell(
 }
 
 @Composable
-internal fun SyncFailedBanner() {
-    Text(
-        "Sync failed. Unsent recordings are kept on this phone.",
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onErrorContainer,
+internal fun SyncProblemBanner(problem: SyncProblem, onSignInAgain: () -> Unit) {
+    val message = when (problem) {
+        SyncProblem.SERVER_ERROR -> "The club server keeps failing. The app will keep trying."
+        SyncProblem.SIGN_IN_EXPIRED -> "Your sign-in has expired. Sign in again to sync."
+        SyncProblem.FAILED -> "Sync failed."
+    }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.errorContainer)
             .semantics { liveRegion = LiveRegionMode.Polite }
             .padding(horizontal = 16.dp, vertical = 12.dp),
-    )
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "$message Unsent recordings are kept on this phone.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onErrorContainer,
+            modifier = Modifier.weight(1f),
+        )
+        if (problem == SyncProblem.SIGN_IN_EXPIRED) {
+            TextButton(onClick = onSignInAgain) { Text("Sign in again") }
+        }
+    }
 }
 
 private fun com.clubviyo.player360.navigation.AppDestination.icon(): ImageVector = when (route) {

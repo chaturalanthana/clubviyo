@@ -19,7 +19,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -85,7 +85,7 @@ class RealApiSyncEngineTest {
         assertEquals(SyncRunResult.Success(0), app.engine.syncOnce())
         assertEquals(setOf(stays, joins), cachedPlayers(squadId))
         assertEquals(setOf(leaves), cachedPlayers(otherSquadId))
-        assertFalse(app.engine.failed.value)
+        assertNull(app.engine.problem.value)
     }
 
     private suspend fun login() {

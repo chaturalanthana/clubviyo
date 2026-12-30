@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -72,16 +73,16 @@ class SyncEngineRunTest {
         val id = queueMark()
         configReply = MockResponse().setBody("""{"serverTime":"now","sports":"Nimal Perera"}""")
         assertEquals(SyncRunResult.Failed, app.engine.syncOnce())
-        assertTrue(app.engine.failed.value)
-        assertEquals(OutboxStatus.PENDING, app.db.outboxDao().get(id)?.status)
+        assertEquals(SyncProblem.FAILED, app.engine.problem.value)
+        assertEquals(OutboxStatus.APPLIED, app.db.outboxDao().get(id)?.status)
         val logged = ShadowLog.getLogsForTag("Player360Sync").single()
         assertTrue(logged.msg, logged.msg.contains("Exception"))
         assertFalse(logged.msg, logged.msg.contains("Nimal"))
         assertEquals(null, logged.throwable)
 
         configReply = MockResponse().setBody(CONFIG)
-        assertEquals(SyncRunResult.Success(1), app.engine.syncOnce())
-        assertFalse(app.engine.failed.value)
+        assertEquals(SyncRunResult.Success(0), app.engine.syncOnce())
+        assertNull(app.engine.problem.value)
     }
 
     @Test
@@ -89,8 +90,8 @@ class SyncEngineRunTest {
         val id = queueMark()
         configReply = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
         assertEquals(SyncRunResult.Retry, app.engine.syncOnce())
-        assertFalse(app.engine.failed.value)
-        assertEquals(OutboxStatus.PENDING, app.db.outboxDao().get(id)?.status)
+        assertNull(app.engine.problem.value)
+        assertEquals(OutboxStatus.APPLIED, app.db.outboxDao().get(id)?.status)
     }
 
     private suspend fun queueMark(): String {
