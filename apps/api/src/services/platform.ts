@@ -8,20 +8,20 @@ import { tenants } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail, slugify } from '../lib/ids.js';
+import { verifyCredentials } from '../lib/passwords.js';
 import { hashRefreshToken, issueRefreshToken, signAccessToken } from '../lib/tokens.js';
 import { issueEmailVerification } from './auth.js';
 import { provisionTenant } from './provision.js';
 
 export async function platformLogin(input: { email: string; password: string; userAgent?: string; ip?: string }) {
   const db = getDb();
-  const [admin] = await db
+  const [account] = await db
     .select()
     .from(platformAdmins)
     .where(eq(platformAdmins.emailNormalized, normalizeEmail(input.email)))
     .limit(1);
-  if (!admin || admin.status !== 'active') throw Errors.unauthenticated('Email or password is incorrect.');
-  const ok = await argon2.verify(admin.passwordHash, input.password);
-  if (!ok) throw Errors.unauthenticated('Email or password is incorrect.');
+  const admin = await verifyCredentials(account, input.password);
+  if (!admin) throw Errors.unauthenticated('Email or password is incorrect.');
   const refresh = issueRefreshToken();
   const sessionId = newId();
   await db.insert(platformSessions).values({
