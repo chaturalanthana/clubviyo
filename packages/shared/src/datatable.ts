@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_STORED_INTEGER } from './validation.js';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, MAX_SEARCH_RESULTS } from './errors.js';
 
 export const sortDirectionSchema = z.enum(['asc', 'desc']);
@@ -6,7 +7,7 @@ export const sortDirectionSchema = z.enum(['asc', 'desc']);
 export const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT),
   cursor: z.string().min(1).optional(),
-  offset: z.coerce.number().int().min(0).optional(),
+  offset: z.coerce.number().int().min(0).max(MAX_STORED_INTEGER).optional(),
   sort: z
     .string()
     .regex(/^[a-zA-Z][a-zA-Z0-9_]*\.(asc|desc)$/)

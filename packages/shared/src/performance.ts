@@ -1,5 +1,12 @@
 import { z } from 'zod';
 import { recordStatusSchema } from './master-data.js';
+import {
+  MAX_STORED_INTEGER,
+  calendarDateSchema,
+  hasDistinct,
+  storedDecimalSchema,
+  timestampSchema,
+} from './validation.js';
 
 const optionalText = z.string().trim().max(500).nullable().optional();
 const codeSchema = z
@@ -9,6 +16,12 @@ const codeSchema = z
   .max(80)
   .regex(/^[a-z0-9][a-z0-9_-]*$/i, 'Use letters, numbers, hyphens or underscores.');
 const nameSchema = z.string().trim().min(1).max(160);
+const sortOrderSchema = z.number().int().min(0).max(MAX_STORED_INTEGER);
+
+function hasNameOrCode(value: { name?: string; code?: string }): boolean {
+  return Boolean(value.name || value.code);
+}
+const nameOrCodeIssue = { message: 'Name or code is required.', path: ['name'] };
 
 export const parameterValueTypeSchema = z.enum(['number', 'integer', 'boolean', 'text', 'option', 'rating']);
 export type ParameterValueType = z.infer<typeof parameterValueTypeSchema>;
@@ -44,7 +57,7 @@ export const createSportSchema = z
     status: recordStatusSchema.optional(),
   })
   .strict();
-export const updateSportSchema = createSportSchema.partial();
+export const updateSportSchema = createSportSchema.partial().refine(hasNameOrCode, nameOrCodeIssue);
 
 export const createMeasurementUnitSchema = z
   .object({
@@ -54,14 +67,16 @@ export const createMeasurementUnitSchema = z
     status: recordStatusSchema.optional(),
   })
   .strict();
-export const updateMeasurementUnitSchema = createMeasurementUnitSchema.partial();
+export const updateMeasurementUnitSchema = createMeasurementUnitSchema
+  .partial()
+  .refine(hasNameOrCode, nameOrCodeIssue);
 
 export const optionItemInputSchema = z
   .object({
     id: z.string().uuid().optional(),
     code: codeSchema,
     label: nameSchema,
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: sortOrderSchema.optional(),
     status: recordStatusSchema.optional(),
   })
   .strict();
@@ -74,7 +89,7 @@ export const createOptionSetSchema = z
     items: z.array(optionItemInputSchema).optional(),
   })
   .strict();
-export const updateOptionSetSchema = createOptionSetSchema.partial();
+export const updateOptionSetSchema = createOptionSetSchema.partial().refine(hasNameOrCode, nameOrCodeIssue);
 
 export const createOptionItemSchema = optionItemInputSchema.omit({ id: true });
 export const updateOptionItemSchema = createOptionItemSchema.partial();
@@ -84,8 +99,8 @@ export const parameterDefinitionSchema = z
     valueType: parameterValueTypeSchema,
     unitId: z.string().uuid().nullable().optional(),
     optionSetId: z.string().uuid().nullable().optional(),
-    minValue: z.number().nullable().optional(),
-    maxValue: z.number().nullable().optional(),
+    minValue: storedDecimalSchema.nullable().optional(),
+    maxValue: storedDecimalSchema.nullable().optional(),
     scoringMethod: scoringMethodSchema.optional(),
     scoringConfig: scoringConfigSchema.optional(),
   })
@@ -115,13 +130,16 @@ export const templateParameterRefSchema = z
     parameterId: z.string().uuid(),
     parameterVersionId: z.string().uuid().optional(),
     required: z.boolean().optional(),
-    sortOrder: z.number().int().min(0).optional(),
+    sortOrder: sortOrderSchema.optional(),
   })
   .strict();
 
 export const templateDefinitionSchema = z
   .object({
-    parameters: z.array(templateParameterRefSchema).min(1),
+    parameters: z
+      .array(templateParameterRefSchema)
+      .min(1)
+      .refine((items) => hasDistinct(items, (item) => item.parameterId), 'List each parameter once.'),
   })
   .strict();
 
@@ -150,9 +168,9 @@ export const createPerformanceTargetSchema = z
     parameterId: z.string().uuid(),
     squadId: z.string().uuid().nullable().optional(),
     sportId: z.string().uuid().nullable().optional(),
-    targetValue: z.number().nullable().optional(),
-    minValue: z.number().nullable().optional(),
-    maxValue: z.number().nullable().optional(),
+    targetValue: storedDecimalSchema.nullable().optional(),
+    minValue: storedDecimalSchema.nullable().optional(),
+    maxValue: storedDecimalSchema.nullable().optional(),
     comparison: z.enum(['gte', 'lte', 'between']).optional(),
     status: recordStatusSchema.optional(),
   })
@@ -168,13 +186,17 @@ export const matchSquadEntrySchema = z
 
 export const saveMatchSquadSchema = z
   .object({
-    players: z.array(matchSquadEntrySchema),
+    players: z
+      .array(matchSquadEntrySchema)
+      .refine((items) => hasDistinct(items, (item) => item.playerId), 'List each player once.'),
   })
   .strict();
 
 export const saveMatchRecordersSchema = z
   .object({
-    userIds: z.array(z.string().uuid()),
+    userIds: z
+      .array(z.string().uuid())
+      .refine((items) => hasDistinct(items, (item) => item), 'List each user once.'),
   })
   .strict();
 
@@ -182,7 +204,7 @@ export const assessmentValueInputSchema = z
   .object({
     parameterId: z.string().uuid(),
     parameterVersionId: z.string().uuid().optional(),
-    numericValue: z.number().nullable().optional(),
+    numericValue: storedDecimalSchema.nullable().optional(),
     textValue: z.string().max(2000).nullable().optional(),
     booleanValue: z.boolean().nullable().optional(),
     optionItemId: z.string().uuid().nullable().optional(),
@@ -195,7 +217,7 @@ export const submitAssessmentSchema = z
     playerId: z.string().uuid(),
     templateVersionId: z.string().uuid(),
     notes: optionalText,
-    recordedAt: z.string().optional(),
+    recordedAt: timestampSchema.optional(),
     values: z.array(assessmentValueInputSchema).min(1),
   })
   .strict();
@@ -215,8 +237,8 @@ export const submitMatchEventSchema = z
     parameterVersionId: z.string().uuid().optional(),
     eventCode: z.string().trim().max(80).optional(),
     period: z.string().trim().max(40).nullable().optional(),
-    numericValue: z.number().nullable().optional(),
-    recordedAt: z.string().optional(),
+    numericValue: storedDecimalSchema.nullable().optional(),
+    recordedAt: timestampSchema.optional(),
   })
   .strict()
   .refine(identifiesMatchEvent, unidentifiedMatchEventIssue);
@@ -224,7 +246,7 @@ export const submitMatchEventSchema = z
 export const reverseMatchEventSchema = z
   .object({
     id: z.string().uuid().optional(),
-    recordedAt: z.string().optional(),
+    recordedAt: timestampSchema.optional(),
   })
   .strict();
 
@@ -232,7 +254,7 @@ export const upsertAvailabilitySchema = z
   .object({
     id: z.string().uuid().optional(),
     status: z.string().trim().min(1).max(80),
-    effectiveOn: z.string().min(8),
+    effectiveOn: calendarDateSchema,
     notes: optionalText,
   })
   .strict();
@@ -242,7 +264,7 @@ export const injuryUpdateSchema = z
     id: z.string().uuid().optional(),
     status: z.string().trim().min(1).max(80).optional(),
     notes: optionalText,
-    recordedAt: z.string().optional(),
+    recordedAt: timestampSchema.optional(),
   })
   .strict();
 

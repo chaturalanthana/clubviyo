@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assessmentValueInputSchema, identifiesMatchEvent, unidentifiedMatchEventIssue } from './performance.js';
+import { calendarDateSchema, optionalCalendarDateSchema, storedDecimalSchema, timestampSchema } from './validation.js';
 
 const optionalText = z.string().trim().max(500).nullable().optional();
 
@@ -20,7 +21,7 @@ export const attendanceUpsertPayloadSchema = z
     playerId: z.string().uuid(),
     status: z.string().trim().min(1).max(80),
     remarks: optionalText,
-    expectedUpdatedAt: z.string().nullable().optional(),
+    expectedUpdatedAt: timestampSchema.nullable().optional(),
   })
   .strict();
 
@@ -30,7 +31,7 @@ export const assessmentSubmitPayloadSchema = z
     templateVersionId: z.string().uuid(),
     playerId: z.string().uuid(),
     notes: optionalText,
-    recordedAt: z.string().optional(),
+    recordedAt: timestampSchema.optional(),
     values: z.array(assessmentValueInputSchema).min(1),
   })
   .strict();
@@ -45,8 +46,8 @@ export const matchEventPayloadSchema = z
     parameterVersionId: z.string().uuid().optional(),
     eventCode: z.string().trim().max(80).optional(),
     period: z.string().trim().max(40).nullable().optional(),
-    numericValue: z.number().nullable().optional(),
-    recordedAt: z.string().optional(),
+    numericValue: storedDecimalSchema.nullable().optional(),
+    recordedAt: timestampSchema.optional(),
   })
   .strict()
   .refine(identifiesMatchEvent, unidentifiedMatchEventIssue);
@@ -56,7 +57,7 @@ export const matchEventReversalPayloadSchema = z
     id: z.string().uuid().optional(),
     reversesClientTransactionId: z.string().uuid().optional(),
     reversesServerId: z.string().uuid().optional(),
-    recordedAt: z.string().optional(),
+    recordedAt: timestampSchema.optional(),
   })
   .strict()
   .refine((value) => Boolean(value.reversesClientTransactionId || value.reversesServerId), {
@@ -68,9 +69,9 @@ export const availabilityUpsertPayloadSchema = z
     id: z.string().uuid().optional(),
     playerId: z.string().uuid(),
     status: z.string().trim().min(1).max(80),
-    effectiveOn: z.string().min(8),
+    effectiveOn: calendarDateSchema,
     notes: optionalText,
-    expectedUpdatedAt: z.string().nullable().optional(),
+    expectedUpdatedAt: timestampSchema.nullable().optional(),
   })
   .strict();
 
@@ -79,12 +80,12 @@ export const injuryUpsertPayloadSchema = z
     id: z.string().uuid().optional(),
     playerId: z.string().uuid(),
     injuryTypeId: z.string().uuid().nullable().optional(),
-    occurredOn: z.string().min(8),
+    occurredOn: calendarDateSchema,
     severity: z.enum(['minor', 'moderate', 'severe']).optional(),
-    expectedReturnOn: z.string().nullable().optional(),
+    expectedReturnOn: optionalCalendarDateSchema,
     notes: optionalText,
     status: z.string().trim().min(1).max(80).optional(),
-    expectedUpdatedAt: z.string().nullable().optional(),
+    expectedUpdatedAt: timestampSchema.nullable().optional(),
   })
   .strict();
 

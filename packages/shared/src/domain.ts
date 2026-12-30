@@ -1,7 +1,15 @@
 import { z } from 'zod';
 import { recordStatusSchema } from './master-data.js';
+import {
+  MAX_STORED_INTEGER,
+  calendarDateSchema,
+  hasDistinct,
+  optionalCalendarDateSchema,
+  timestampSchema,
+} from './validation.js';
 
 const optionalText = z.string().trim().max(500).nullable().optional();
+const storedCount = z.coerce.number().int().min(0).max(MAX_STORED_INTEGER);
 const money = z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount.');
 
 export const playerDocumentSchema = z.object({
@@ -27,7 +35,7 @@ export const playerFamilyMemberSchema = z.object({
 export const playerSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
   lastName: z.string().trim().min(1).max(80),
-  dateOfBirth: z.string().nullable().optional(),
+  dateOfBirth: optionalCalendarDateSchema,
   positionId: z.string().uuid().nullable().optional(),
   squadId: z.string().uuid().nullable().optional(),
   jerseyNumber: z.string().trim().max(8).nullable().optional(),
@@ -74,35 +82,39 @@ export const fixtureSchema = z.object({
   opponentId: z.string().uuid().nullable().optional(),
   venueId: z.string().uuid().nullable().optional(),
   homeAway: z.enum(['home', 'away']),
-  kickoffAt: z.string().min(8),
+  kickoffAt: timestampSchema,
   period: z.string().trim().max(40).nullable().optional(),
   status: z.enum(['scheduled', 'played', 'cancelled']).optional(),
 });
+export const updateFixtureSchema = fixtureSchema.extend({ homeAway: fixtureSchema.shape.homeAway.optional() });
 
 export const matchResultSchema = z.object({
-  homeScore: z.coerce.number().int().min(0),
-  awayScore: z.coerce.number().int().min(0),
+  homeScore: storedCount,
+  awayScore: storedCount,
   notes: optionalText,
   scorers: z
     .array(
       z.object({
         playerId: z.string().uuid(),
-        tries: z.coerce.number().int().min(0).default(0),
-        conversions: z.coerce.number().int().min(0).default(0),
-        penalties: z.coerce.number().int().min(0).default(0),
-        dropGoals: z.coerce.number().int().min(0).default(0),
-        yellowCards: z.coerce.number().int().min(0).default(0),
-        redCards: z.coerce.number().int().min(0).default(0),
+        tries: storedCount.default(0),
+        conversions: storedCount.default(0),
+        penalties: storedCount.default(0),
+        dropGoals: storedCount.default(0),
+        yellowCards: storedCount.default(0),
+        redCards: storedCount.default(0),
       }),
     )
     .optional(),
-  playerIds: z.array(z.string().uuid()).optional(),
+  playerIds: z
+    .array(z.string().uuid())
+    .refine((items) => hasDistinct(items, (item) => item), 'List each player once.')
+    .optional(),
 });
 
 export const trainingSessionSchema = z.object({
   squadId: z.string().uuid(),
   venueId: z.string().uuid().nullable().optional(),
-  startsAt: z.string().min(8),
+  startsAt: timestampSchema,
   notes: optionalText,
 });
 
@@ -112,7 +124,7 @@ export const attendanceSchema = z.object({
       playerId: z.string().uuid(),
       status: z.string().trim().min(1).max(80),
       remarks: z.string().trim().max(500).nullable().optional(),
-      expectedUpdatedAt: z.string().nullable().optional(),
+      expectedUpdatedAt: timestampSchema.nullable().optional(),
     }),
   ),
 });
@@ -120,12 +132,13 @@ export const attendanceSchema = z.object({
 export const injurySchema = z.object({
   playerId: z.string().uuid(),
   injuryTypeId: z.string().uuid().nullable().optional(),
-  occurredOn: z.string().min(8),
+  occurredOn: calendarDateSchema,
   severity: z.enum(['minor', 'moderate', 'severe']),
-  expectedReturnOn: z.string().nullable().optional(),
+  expectedReturnOn: optionalCalendarDateSchema,
   notes: optionalText,
   status: z.string().trim().min(1).max(80).optional(),
 });
+export const updateInjurySchema = injurySchema.extend({ severity: injurySchema.shape.severity.optional() });
 
 export const memberSchema = z.object({
   firstName: z.string().trim().min(1).max(80),

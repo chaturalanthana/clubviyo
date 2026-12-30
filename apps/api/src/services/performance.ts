@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { hasPermission, type SubmitAssessment, type SubmitMatchEvent } from '@cluberp/shared';
+import { MAX_STORED_DECIMAL, hasPermission, type SubmitAssessment, type SubmitMatchEvent } from '@cluberp/shared';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import {
@@ -22,7 +22,7 @@ import { users } from '../db/schema/users.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
 import { Errors } from '../errors/app-error.js';
-import { newId } from '../lib/ids.js';
+import { isUuid, newId } from '../lib/ids.js';
 import { findMembershipWithPermissions } from '../repositories/rbac.js';
 import {
   assertSquadAccess,
@@ -33,10 +33,11 @@ import {
 import { netMatchScore, scoreCapturedValue, scoreMatchEvent } from './scoring.js';
 import { assertStatusOption } from './status-options.js';
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function isUuid(value: string) {
-  return UUID_RE.test(value);
+function storedScore(score: number): string {
+  if (!Number.isFinite(score) || Math.abs(score) > MAX_STORED_DECIMAL) {
+    throw Errors.validation('Score is too large to store. Check the value and its scoring points.');
+  }
+  return String(score);
 }
 
 async function requirePlayer(tx: DbTx, ctx: TenantContext, idOrCode: string) {
@@ -152,6 +153,7 @@ function contextPayload(
 
 export async function coachingDashboard(ctx: TenantContext, squadId: string | undefined) {
   if (!squadId) throw Errors.validation('squadId is required.', { squadId: 'Required.' });
+  if (!isUuid(squadId)) throw Errors.validation('squadId must be a valid ID.', { squadId: 'Invalid ID.' });
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const [squad] = await tx
       .select()
@@ -418,8 +420,10 @@ export async function submitAssessmentInTx(
     const optionRows = await tx.select().from(optionItems).where(eq(optionItems.tenantId, ctx.tenantId));
     let total = 0;
     let scoredAny = false;
-    const valueRows = [];
+    const valueRows: Array<typeof assessmentValues.$inferInsert> = [];
     for (const ref of definition.parameters) {
+      // Template versions saved before duplicates were rejected can list a parameter twice.
+      if (valueRows.some((row) => row.parameterId === ref.parameterId)) continue;
       const captured = input.values.find((item) => item.parameterId === ref.parameterId);
       if (!captured) {
         if (ref.required) throw Errors.validation('Missing parameter value.', { [ref.parameterId]: 'Required.' });
@@ -438,6 +442,9 @@ export async function submitAssessmentInTx(
         .limit(1);
       if (!parameterVersion) throw Errors.notFound('Parameter version not found.');
       const option = captured.optionItemId ? optionRows.find((item) => item.id === captured.optionItemId) : undefined;
+      if (captured.optionItemId && !option) {
+        throw Errors.validation('Option not found.', { optionItemId: 'Unknown option.' });
+      }
       const score = scoreCapturedValue(parameterVersion, {
         numericValue: captured.numericValue ?? null,
         booleanValue: captured.booleanValue ?? null,
@@ -458,7 +465,7 @@ export async function submitAssessmentInTx(
         textValue: captured.textValue ?? null,
         booleanValue: captured.booleanValue ?? null,
         optionItemId: captured.optionItemId ?? null,
-        score: score === null ? null : String(score),
+        score: score === null ? null : storedScore(score),
       });
     }
 
@@ -473,7 +480,7 @@ export async function submitAssessmentInTx(
       notes: input.notes ?? null,
       recordedBy: ctx.userId,
       recordedAt: input.recordedAt ? new Date(input.recordedAt) : new Date(),
-      totalScore: scoredAny ? String(total) : null,
+      totalScore: scoredAny ? storedScore(total) : null,
     });
     if (valueRows.length) await tx.insert(assessmentValues).values(valueRows);
     return getAssessmentInTx(tx, ctx, assessmentId);
@@ -589,7 +596,7 @@ export async function submitMatchEventInTx(
         eventCode: input.eventCode ?? null,
         period: input.period ?? fixture.period,
         numericValue: input.numericValue === null || input.numericValue === undefined ? null : String(input.numericValue),
-        score: String(score),
+        score: storedScore(score),
         eventKind: 'event',
         recordedBy: ctx.userId,
         recordedAt: input.recordedAt ? new Date(input.recordedAt) : new Date(),
@@ -635,6 +642,14 @@ export async function reverseMatchEventInTx(
       )
       .limit(1);
     if (already) throw Errors.conflict('Event already reversed.');
+    if (input.id) {
+      const [existing] = await tx
+        .select({ id: matchPerformanceEvents.id })
+        .from(matchPerformanceEvents)
+        .where(eq(matchPerformanceEvents.id, input.id))
+        .limit(1);
+      if (existing) throw Errors.conflict('Event already exists.');
+    }
     const reversalId = input.id ?? newId();
     const [row] = await tx
       .insert(matchPerformanceEvents)
@@ -685,10 +700,10 @@ export async function upsertAvailabilityInTx(
       const [existing] = await tx
         .select()
         .from(playerAvailability)
-        .where(and(eq(playerAvailability.id, input.id), eq(playerAvailability.tenantId, ctx.tenantId)))
+        .where(eq(playerAvailability.id, input.id))
         .limit(1);
       if (existing) {
-        if (existing.playerId !== player.id) throw Errors.notFound('Availability not found.');
+        if (existing.tenantId !== ctx.tenantId || existing.playerId !== player.id) throw Errors.notFound('Availability not found.');
         if (
           input.expectedUpdatedAt &&
           existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()
@@ -775,6 +790,14 @@ export async function addInjuryUpdateInTx(
       .limit(1);
     if (!injury) throw Errors.notFound('Injury not found.');
     await requirePlayer(tx, ctx, injury.playerId);
+    if (input.id) {
+      const [existing] = await tx
+        .select({ id: injuryUpdates.id })
+        .from(injuryUpdates)
+        .where(eq(injuryUpdates.id, input.id))
+        .limit(1);
+      if (existing) throw Errors.conflict('Injury update already exists.');
+    }
     if (input.status) {
       await assertStatusOption(tx, ctx.tenantId, 'injury_status', input.status, false);
       await tx

@@ -7,6 +7,7 @@ import {
   injuryUpsertPayloadSchema,
   matchEventPayloadSchema,
   matchEventReversalPayloadSchema,
+  timestampSchema,
   type PermissionKey,
   type SyncTransaction,
 } from '@cluberp/shared';
@@ -36,7 +37,8 @@ import {
 } from '../db/schema/rugby.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
-import { AppError, Errors } from '../errors/app-error.js';
+import { Errors } from '../errors/app-error.js';
+import { toClientError } from '../errors/client-error.js';
 import { newId } from '../lib/ids.js';
 import { assertSquadAccess, canViewMedical } from './access.js';
 import { saveInjuryInTx, upsertAttendanceRecord } from './club.js';
@@ -451,6 +453,9 @@ function attendanceConflict(record: {
 
 async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Promise<SyncResult> {
   const occurredAt = item.occurredAt;
+  if (occurredAt !== undefined && !timestampSchema.safeParse(occurredAt).success) {
+    throw Errors.validation('occurredAt must be a valid date and time.', { occurredAt: 'Invalid.' });
+  }
   switch (item.type) {
     case 'attendance.upsert': {
       requireItemPermission(ctx, 'training.edit');
@@ -597,8 +602,9 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
   }
 }
 
-function resultFromError(clientTransactionId: string, error: unknown): SyncResult {
-  if (error instanceof AppError) {
+function resultFromError(clientTransactionId: string, cause: unknown): SyncResult {
+  const error = toClientError(cause);
+  if (error) {
     if (error.code === 'CONFLICT') {
       return {
         clientTransactionId,
@@ -612,7 +618,7 @@ function resultFromError(clientTransactionId: string, error: unknown): SyncResul
       error: { code: error.code, message: error.message, ...(error.fields ? { fields: error.fields } : {}) },
     };
   }
-  throw error;
+  throw cause;
 }
 
 async function claimTransaction(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Promise<SyncResult | null> {

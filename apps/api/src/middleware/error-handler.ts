@@ -1,13 +1,14 @@
 import type { NextFunction, Request, Response } from 'express';
 import { ErrorCode } from '@cluberp/shared';
 import { getCorrelationId } from '../context/als.js';
-import { AppError } from '../errors/app-error.js';
+import { toClientError } from '../errors/client-error.js';
 import { logger } from '../lib/logger.js';
 
 export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
   const correlationId = getCorrelationId();
-  if (err instanceof AppError) {
-    res.status(err.status).json(err.toBody(correlationId));
+  const clientError = toClientError(err);
+  if (clientError) {
+    res.status(clientError.status).json(clientError.toBody(correlationId));
     return;
   }
   logger.error({ err, correlationId }, 'Unhandled error');

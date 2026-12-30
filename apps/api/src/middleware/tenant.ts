@@ -9,6 +9,7 @@ import { Errors } from '../errors/app-error.js';
 import { findMembershipWithPermissions } from '../repositories/rbac.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import { loadSquadAccess } from '../services/access.js';
+import { isUuid } from '../lib/ids.js';
 
 declare global {
   namespace Express {
@@ -27,6 +28,10 @@ export async function resolveTenant(req: Request, _res: Response, next: NextFunc
     const tenantId = req.header(TENANT_HEADER);
     if (!tenantId) {
       next(Errors.tenantMissing());
+      return;
+    }
+    if (!isUuid(tenantId)) {
+      next(Errors.tenantInvalid());
       return;
     }
     if (req.body && typeof req.body === 'object' && 'tenant_id' in req.body) {
