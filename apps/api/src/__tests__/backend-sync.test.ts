@@ -524,6 +524,153 @@ describe('backend sync', () => {
     expect(((acceptedSync.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
   });
 
+  it('accepts club attendance statuses and keeps a deactivated offline mark', async () => {
+    const sets = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/option-sets');
+    const attendanceSet = (
+      (sets.json?.items ?? []) as Array<{ id: string; code: string; items: Array<{ id: string; code: string }> }>
+    ).find((row) => row.code === 'attendance_status');
+    expect(attendanceSet).toBeTruthy();
+    const created = await api(clubA.adminToken, clubA.tenantId, 'POST', `/v1/option-sets/${attendanceSet!.id}/items`, {
+      code: 'late',
+      label: 'Late',
+    });
+    expect(created.status).toBe(201);
+    const lateId = String(created.json?.id);
+
+    const putLate = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionAId}/attendance`, {
+      records: [{ playerId: clubA.playerCId, status: 'late' }],
+    });
+    expect(putLate.status).toBe(200);
+    const syncLate = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx(
+          'attendance.upsert',
+          { sessionId: clubA.sessionBId, playerId: clubA.playerBId, status: 'late' },
+          { occurredAt: new Date(Date.now() + 120_000).toISOString() },
+        ),
+      ],
+    });
+    expect(((syncLate.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+
+    const unknownPut = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionAId}/attendance`, {
+      records: [{ playerId: clubA.playerCId, status: 'nope' }],
+    });
+    expect(unknownPut.status).toBe(400);
+    expect((unknownPut.json?.fields as { status?: string } | undefined)?.status).toBe('Not an active attendance status.');
+    const unknownSync = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx('attendance.upsert', { sessionId: clubA.sessionAId, playerId: clubA.playerAId, status: 'nope' }),
+      ],
+    });
+    const unknownResult = ((unknownSync.json?.results ?? []) as Array<{ status: string; error?: { fields?: { status?: string } } }>)[0];
+    expect(unknownResult?.status).toBe('rejected');
+    expect(unknownResult?.error?.fields?.status).toBe('Unknown attendance status.');
+
+    const deactivated = await api(
+      clubA.adminToken,
+      clubA.tenantId,
+      'PATCH',
+      `/v1/option-sets/${attendanceSet!.id}/items/${lateId}`,
+      { status: 'inactive' },
+    );
+    expect(deactivated.status).toBe(200);
+    const putInactive = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionBId}/attendance`, {
+      records: [{ playerId: clubA.playerBId, status: 'late' }],
+    });
+    expect(putInactive.status).toBe(400);
+    const syncInactive = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx(
+          'attendance.upsert',
+          { sessionId: clubA.sessionAId, playerId: clubA.playerAId, status: 'late', remarks: 'Arrived late' },
+          { occurredAt: new Date(Date.now() + 180_000).toISOString() },
+        ),
+      ],
+    });
+    expect(((syncInactive.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+
+    const attendance = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/training/${clubA.sessionAId}/attendance`);
+    const rows = (attendance.json?.items ?? []) as Array<{ playerId: string; status: string }>;
+    expect(rows.find((row) => row.playerId === clubA.playerAId)?.status).toBe('late');
+    expect(rows.find((row) => row.playerId === clubA.playerCId)?.status).toBe('late');
+
+    const dashboard = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/dashboard');
+    expect(dashboard.status).toBe(200);
+    expect(typeof dashboard.json?.attendanceRate).toBe('number');
+    const coaching = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/coaching/dashboard?squadId=${clubA.squadAId}`);
+    expect(coaching.status).toBe(200);
+    expect(typeof coaching.json?.attendanceRate).toBe('number');
+    const performance = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/players/${clubA.playerAId}/performance`);
+    expect(performance.status).toBe(200);
+    const report = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/reports/attendance');
+    expect(report.status).toBe(200);
+    const reportRows = (report.json?.rows ?? []) as Array<{ status: string }>;
+    expect(reportRows.some((row) => row.status === 'late')).toBe(true);
+    const player = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/players/${clubA.playerAId}`);
+    expect(player.status).toBe(200);
+    expect(((player.json?.attendance ?? []) as Array<{ status: string }>).some((row) => row.status === 'late')).toBe(true);
+
+    const availabilitySet = (
+      (sets.json?.items ?? []) as Array<{ id: string; code: string }>
+    ).find((row) => row.code === 'availability_status');
+    const limited = await api(clubA.adminToken, clubA.tenantId, 'POST', `/v1/option-sets/${availabilitySet!.id}/items`, {
+      code: 'limited',
+      label: 'Limited',
+    });
+    expect(limited.status).toBe(201);
+    const putLimited = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/players/${clubA.playerCId}/availability`, {
+      status: 'limited',
+      effectiveOn: '2026-12-30',
+    });
+    expect(putLimited.status).toBe(200);
+    const unknownAvailability = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/players/${clubA.playerCId}/availability`, {
+      status: 'flying',
+      effectiveOn: '2026-12-30',
+    });
+    expect(unknownAvailability.status).toBe(400);
+    await api(clubA.adminToken, clubA.tenantId, 'PATCH', `/v1/option-sets/${availabilitySet!.id}/items/${String(limited.json?.id)}`, {
+      status: 'inactive',
+    });
+    const syncLimited = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx('availability.upsert', { playerId: clubA.playerDId, status: 'limited', effectiveOn: '2026-12-30' }),
+      ],
+    });
+    expect(((syncLimited.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+
+    const injurySet = ((sets.json?.items ?? []) as Array<{ id: string; code: string }>).find(
+      (row) => row.code === 'injury_status',
+    );
+    const rehab = await api(clubA.adminToken, clubA.tenantId, 'POST', `/v1/option-sets/${injurySet!.id}/items`, {
+      code: 'rehab',
+      label: 'Rehab',
+    });
+    expect(rehab.status).toBe(201);
+    const injury = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/injuries', {
+      playerId: clubA.playerCId,
+      occurredOn: '2026-12-28',
+      severity: 'minor',
+      status: 'rehab',
+    });
+    expect(injury.status).toBe(201);
+    const unknownInjury = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/injuries', {
+      playerId: clubA.playerCId,
+      occurredOn: '2026-12-28',
+      severity: 'minor',
+      status: 'mystery',
+    });
+    expect(unknownInjury.status).toBe(400);
+    await api(clubA.adminToken, clubA.tenantId, 'PATCH', `/v1/option-sets/${injurySet!.id}/items/${String(rehab.json?.id)}`, {
+      status: 'inactive',
+    });
+    const syncRehab = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx('injury.upsert', { playerId: clubA.playerDId, occurredOn: '2026-12-28', severity: 'minor', status: 'rehab' }),
+      ],
+    });
+    expect(((syncRehab.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+  });
+
   it('returns availability conflict details and updatedAt on player performance', async () => {
     const created = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
       transactions: [

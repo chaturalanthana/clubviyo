@@ -18,7 +18,7 @@ export const attendanceUpsertPayloadSchema = z
   .object({
     sessionId: z.string().uuid(),
     playerId: z.string().uuid(),
-    status: z.enum(['present', 'absent', 'excused']),
+    status: z.string().trim().min(1).max(80),
     remarks: optionalText,
     expectedUpdatedAt: z.string().nullable().optional(),
   })
@@ -66,7 +66,7 @@ export const availabilityUpsertPayloadSchema = z
   .object({
     id: z.string().uuid().optional(),
     playerId: z.string().uuid(),
-    status: z.string().trim().min(1).max(40),
+    status: z.string().trim().min(1).max(80),
     effectiveOn: z.string().min(8),
     notes: optionalText,
     expectedUpdatedAt: z.string().nullable().optional(),
@@ -82,7 +82,7 @@ export const injuryUpsertPayloadSchema = z
     severity: z.enum(['minor', 'moderate', 'severe']).optional(),
     expectedReturnOn: z.string().nullable().optional(),
     notes: optionalText,
-    status: z.enum(['open', 'cleared']).optional(),
+    status: z.string().trim().min(1).max(80).optional(),
     expectedUpdatedAt: z.string().nullable().optional(),
   })
   .strict();

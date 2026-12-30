@@ -465,6 +465,7 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
       const result = await upsertAttendanceRecord(tx, ctx, payload.sessionId, {
         playerId: payload.playerId,
         status: payload.status,
+        allowInactiveStatus: true,
         remarks: payload.remarks,
         expectedUpdatedAt: payload.expectedUpdatedAt,
         recordedAt: occurredAt ?? null,
@@ -566,7 +567,7 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
     case 'availability.upsert': {
       requireItemPermission(ctx, 'performance.edit');
       const payload = parsePayload(availabilityUpsertPayloadSchema, item.payload);
-      const row = await upsertAvailabilityInTx(tx, ctx, payload.playerId, payload);
+      const row = await upsertAvailabilityInTx(tx, ctx, payload.playerId, { ...payload, allowInactiveStatus: true });
       return { clientTransactionId: item.clientTransactionId, status: 'applied', serverId: row!.id };
     }
     case 'injury.upsert': {
@@ -586,6 +587,7 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
         },
         payload.id,
         payload.expectedUpdatedAt,
+        true,
         true,
       );
       return { clientTransactionId: item.clientTransactionId, status: 'applied', serverId: row!.id };

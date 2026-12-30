@@ -31,6 +31,7 @@ import {
   squadIdsForQuery,
 } from './access.js';
 import { netMatchScore, scoreCapturedValue, scoreMatchEvent } from './scoring.js';
+import { assertStatusOption } from './status-options.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -663,9 +664,17 @@ export async function upsertAvailabilityInTx(
   tx: DbTx,
   ctx: TenantContext,
   playerId: string,
-  input: { id?: string; status: string; effectiveOn: string; notes?: string | null; expectedUpdatedAt?: string | null },
+  input: {
+    id?: string;
+    status: string;
+    effectiveOn: string;
+    notes?: string | null;
+    expectedUpdatedAt?: string | null;
+    allowInactiveStatus?: boolean;
+  },
 ) {
     const player = await requirePlayer(tx, ctx, playerId);
+    await assertStatusOption(tx, ctx.tenantId, 'availability_status', input.status, Boolean(input.allowInactiveStatus));
     if (input.id) {
       const [existing] = await tx
         .select()
@@ -740,7 +749,7 @@ export async function upsertAvailabilityInTx(
 export async function addInjuryUpdate(
   ctx: TenantContext,
   injuryId: string,
-  input: { id?: string; status?: 'open' | 'cleared'; notes?: string | null; recordedAt?: string },
+  input: { id?: string; status?: string; notes?: string | null; recordedAt?: string },
 ) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
   return withTenantTransaction(ctx.tenantId, (tx) => addInjuryUpdateInTx(tx, ctx, injuryId, input));
@@ -750,7 +759,7 @@ export async function addInjuryUpdateInTx(
   tx: DbTx,
   ctx: TenantContext,
   injuryId: string,
-  input: { id?: string; status?: 'open' | 'cleared'; notes?: string | null; recordedAt?: string },
+  input: { id?: string; status?: string; notes?: string | null; recordedAt?: string },
 ) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
     const [injury] = await tx
@@ -761,6 +770,7 @@ export async function addInjuryUpdateInTx(
     if (!injury) throw Errors.notFound('Injury not found.');
     await requirePlayer(tx, ctx, injury.playerId);
     if (input.status) {
+      await assertStatusOption(tx, ctx.tenantId, 'injury_status', input.status, false);
       await tx
         .update(injuries)
         .set({ status: input.status, updatedAt: new Date() })
