@@ -1,11 +1,16 @@
 import {
   NAMED_REGISTRIES,
   addBillingCycle,
+  calendarDateSchema,
   resolveMemberStatus,
+  type CreateExpense,
+  type CreateIncome,
   type NamedRegistryKey,
+  type UpdateExpense,
+  type UpdateIncome,
   type UpdateSquad,
 } from '@cluberp/shared';
-import { and, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
+import { and, desc, eq, ilike, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
@@ -32,6 +37,7 @@ import {
 } from '../db/schema/rugby.js';
 import { tenantSettings, tenants } from '../db/schema/tenants.js';
 import { Errors } from '../errors/app-error.js';
+import { isForeignKeyViolation } from '../errors/client-error.js';
 import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
 import { newId } from '../lib/ids.js';
 import { logger } from '../lib/logger.js';
@@ -84,24 +90,35 @@ const CLUB_REFERENCES = {
   opponentId: { table: namedRegistryTables['opposition-teams'], label: 'Opponent' },
   venueId: { table: namedRegistryTables.venues, label: 'Venue' },
   injuryTypeId: { table: namedRegistryTables['injury-types'], label: 'Injury type' },
+  staffRoleId: { table: namedRegistryTables['staff-roles'], label: 'Role' },
+  paymentMethodId: { table: namedRegistryTables['payment-methods'], label: 'Payment method' },
 } as const;
 type ClubReference = keyof typeof CLUB_REFERENCES;
+type ReferenceTable = (typeof CLUB_REFERENCES)[ClubReference]['table'] | (typeof namedRegistryTables)[NamedRegistryKey];
+
+async function requireClubReference(
+  tx: DbTx,
+  ctx: TenantContext,
+  field: string,
+  id: string | null | undefined,
+  { table, label }: { table: ReferenceTable; label: string },
+) {
+  if (!id) return;
+  const [row] = await tx
+    .select({ id: table.id })
+    .from(table)
+    .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)))
+    .limit(1);
+  if (!row) throw Errors.validation(`${label} not found.`, { [field]: `Unknown ${label.toLowerCase()}.` });
+}
 
 async function requireClubReferences(
   tx: DbTx,
   ctx: TenantContext,
-  input: Partial<Record<ClubReference, string | null>>,
+  input: Partial<Record<ClubReference, string | null | undefined>>,
 ) {
   for (const field of Object.keys(input) as ClubReference[]) {
-    const id = input[field];
-    if (!id) continue;
-    const { table, label } = CLUB_REFERENCES[field];
-    const [row] = await tx
-      .select({ id: table.id })
-      .from(table)
-      .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)))
-      .limit(1);
-    if (!row) throw Errors.validation(`${label} not found.`, { [field]: `Unknown ${label.toLowerCase()}.` });
+    await requireClubReference(tx, ctx, field, input[field], CLUB_REFERENCES[field]);
   }
 }
 
@@ -138,6 +155,10 @@ async function requireClubFixture(tx: DbTx, ctx: TenantContext, fixtureId: strin
   return fixture;
 }
 
+function namedRecord(row: { id: string; code: string; name: string; status: string; createdAt: Date }) {
+  return { id: row.id, code: row.code, name: row.name, status: row.status, createdAt: row.createdAt.toISOString() };
+}
+
 export async function listNamed(ctx: TenantContext, key: NamedRegistryKey, raw: Record<string, unknown>) {
   const registry = NAMED_REGISTRIES.find((item) => item.key === key);
   if (!registry) throw Errors.notFound('Registry not found.');
@@ -161,13 +182,7 @@ export async function listNamed(ctx: TenantContext, key: NamedRegistryKey, raw: 
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
     return listResponse({
-      items: sliced.items.map((row) => ({
-        id: row.id,
-        code: row.code,
-        name: row.name,
-        status: row.status,
-        createdAt: row.createdAt.toISOString(),
-      })),
+      items: sliced.items.map(namedRecord),
       limit: query.limit,
       offset: query.offset,
       total: sliced.items.length + query.offset + (sliced.hasMore ? 1 : 0),
@@ -223,17 +238,22 @@ export async function updateNamed(
   });
 }
 
+/** Returns the record, now inactive, when other records use it, and null when it was deleted. */
 export async function deleteNamed(ctx: TenantContext, key: NamedRegistryKey, id: string) {
   const table = namedRegistryTables[key];
+  const ownRecord = and(eq(table.id, id), eq(table.tenantId, ctx.tenantId));
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     try {
-      await tx.delete(table).where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)));
-    } catch {
-      await tx
-        .update(table)
-        .set({ status: 'inactive', updatedAt: new Date() })
-        .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)));
+      // The nested transaction is a savepoint. Without it a refused delete aborts the whole transaction.
+      const deleted = await tx.transaction((nested) => nested.delete(table).where(ownRecord).returning({ id: table.id }));
+      if (deleted.length === 0) throw Errors.notFound();
+      return null;
+    } catch (error) {
+      if (!isForeignKeyViolation(error)) throw error;
     }
+    const [kept] = await tx.update(table).set({ status: 'inactive', updatedAt: new Date() }).where(ownRecord).returning();
+    if (!kept) throw Errors.notFound();
+    return namedRecord(kept);
   });
 }
 
@@ -480,7 +500,9 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
       const [updated] = await tx
         .update(members)
         .set(payload)
-        .where(and(eq(members.id, id), eq(members.tenantId, ctx.tenantId)))
+        .where(
+          and(isUuid(id) ? eq(members.id, id) : eq(members.code, id.toUpperCase()), eq(members.tenantId, ctx.tenantId)),
+        )
         .returning();
       if (!updated) throw Errors.notFound();
       return updated;
@@ -494,6 +516,14 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
   });
   if (!id && row) await sendNewMemberWelcome(ctx, row);
   return row;
+}
+
+function subscriptionEndDate(field: string, startDate: string, cycle: string) {
+  const endDate = addBillingCycle(startDate.slice(0, 10), cycle as 'monthly' | 'quarterly' | 'annual');
+  if (!calendarDateSchema.safeParse(endDate).success) {
+    throw Errors.validation('Enter an earlier date.', { [field]: 'The subscription would end too late.' });
+  }
+  return endDate;
 }
 
 export async function assignSubscription(ctx: TenantContext, memberId: string, planId: string, startDate: string) {
@@ -510,7 +540,7 @@ export async function assignSubscription(ctx: TenantContext, memberId: string, p
       .where(and(eq(members.id, memberId), eq(members.tenantId, ctx.tenantId)))
       .limit(1);
     if (!member) throw Errors.notFound('Member not found.');
-    const endDate = addBillingCycle(startDate, plan.billingCycle as 'monthly' | 'quarterly' | 'annual');
+    const endDate = subscriptionEndDate('startDate', startDate, plan.billingCycle);
     const subscriptionId = newId();
     await tx.insert(subscriptions).values({
       id: subscriptionId,
@@ -578,12 +608,13 @@ export async function renewMemberSubscriptions(
       .limit(1);
     if (!plan) throw Errors.notFound('Plan not found.');
     if (plan.status !== 'active') throw Errors.invalidState('Select an active membership plan.');
+    await requireClubReferences(tx, ctx, { paymentMethodId: input.paymentMethodId });
     const memberRows = await tx
       .select()
       .from(members)
       .where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, uniqueIds)));
     if (memberRows.length !== uniqueIds.length) throw Errors.notFound('One or more members were not found.');
-    const endDate = addBillingCycle(input.paidOn, plan.billingCycle as 'monthly' | 'quarterly' | 'annual');
+    const endDate = subscriptionEndDate('paidOn', input.paidOn, plan.billingCycle);
     const categoryId = await ensureIncomeCategory(tx, ctx.tenantId);
     const [settings] = await tx
       .select({
@@ -744,23 +775,31 @@ export async function renewMemberSubscriptions(
   };
 }
 
+const SUBSCRIPTION_CATEGORY_CODE = 'INC-SUB';
+
 async function ensureIncomeCategory(tx: DbTx, tenantId: string) {
-  const { incomeCategories } = await import('../db/schema/master-data.js');
-  const [row] = await tx
-    .select()
-    .from(incomeCategories)
-    .where(and(eq(incomeCategories.tenantId, tenantId), eq(incomeCategories.name, 'Subscriptions')))
-    .limit(1);
-  if (row) return row.id;
-  const id = newId();
-  await tx.insert(incomeCategories).values({
-    id,
-    tenantId,
-    code: 'INC-SUB',
-    name: 'Subscriptions',
-    searchText: 'subscriptions',
-  });
-  return id;
+  const categories = namedRegistryTables['income-categories'];
+  const find = (match: SQL) =>
+    tx
+      .select({ id: categories.id })
+      .from(categories)
+      .where(and(eq(categories.tenantId, tenantId), match))
+      .limit(1);
+  const [named] = await find(eq(categories.name, 'Subscriptions'));
+  if (named) return named.id;
+  await tx
+    .insert(categories)
+    .values({
+      id: newId(),
+      tenantId,
+      code: SUBSCRIPTION_CATEGORY_CODE,
+      name: 'Subscriptions',
+      searchText: 'subscriptions',
+    })
+    .onConflictDoNothing({ target: [categories.tenantId, categories.code] });
+  // The category created here earlier may have been renamed, or another request may have just created it.
+  const [row] = await find(eq(categories.code, SUBSCRIPTION_CATEGORY_CODE));
+  return row!.id;
 }
 
 export async function payDue(
@@ -773,9 +812,12 @@ export async function payDue(
       .select()
       .from(subscriptionDues)
       .where(and(eq(subscriptionDues.id, dueId), eq(subscriptionDues.tenantId, ctx.tenantId)))
-      .limit(1);
+      .limit(1)
+      // A second payment waits here, then sees the due as paid.
+      .for('update');
     if (!due) throw Errors.notFound('Due not found.');
     if (due.status === 'paid') throw Errors.invalidState('This due is already paid.');
+    await requireClubReferences(tx, ctx, { paymentMethodId: input.paymentMethodId });
     const categoryId = await ensureIncomeCategory(tx, ctx.tenantId);
     const receiptNumber = await nextDocumentNumber(tx, ctx.tenantId, 'income', 'RCP');
     const incomeId = newId();
@@ -1234,6 +1276,15 @@ export async function getStaff(ctx: TenantContext, idOrCode: string) {
   });
 }
 
+async function requireUnlinkedUser(tx: DbTx, ctx: TenantContext, userId: string, staffId: string) {
+  const [linked] = await tx
+    .select({ id: staff.id })
+    .from(staff)
+    .where(and(eq(staff.tenantId, ctx.tenantId), eq(staff.userId, userId), ne(staff.id, staffId)))
+    .limit(1);
+  if (linked) throw Errors.conflict('This user is linked to another staff member.', { userId: 'Already linked.' });
+}
+
 export async function saveStaff(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const firstName = String(input.firstName ?? '');
@@ -1252,6 +1303,7 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
         await requireClubSquad(tx, ctx, squadId);
       }
     }
+    await requireClubReferences(tx, ctx, { staffRoleId: input.staffRoleId as string | null });
     const payload: Record<string, unknown> = {
       firstName,
       lastName,
@@ -1283,15 +1335,17 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
       if (scopedSquadIds && !existingLinks.some((link) => scopedSquadIds.includes(link.squadId))) {
         throw Errors.notFound();
       }
+      staffId = existing.id;
+      if (userId) await requireUnlinkedUser(tx, ctx, userId, existing.id);
       const [row] = await tx
         .update(staff)
         .set(payload)
         .where(and(eq(staff.id, existing.id), eq(staff.tenantId, ctx.tenantId)))
         .returning();
       if (!row) throw Errors.notFound();
-      staffId = row.id;
     } else {
       staffId = newId();
+      if (userId) await requireUnlinkedUser(tx, ctx, userId, staffId);
       const code = await nextCode(tx, ctx.tenantId, 'staff', 'STF');
       await tx.insert(staff).values({
         id: staffId,
@@ -1696,6 +1750,9 @@ export async function listIncome(ctx: TenantContext, raw: Record<string, unknown
   });
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const filters = [eq(income.tenantId, ctx.tenantId)];
+    if (query.filters.categoryId && !isUuid(query.filters.categoryId)) {
+      throw Errors.validation('Category filter must be a valid ID.', { 'filter[categoryId]': 'Invalid ID.' });
+    }
     if (query.filters.categoryId) filters.push(eq(income.categoryId, query.filters.categoryId));
     const rows = await tx
       .select()
@@ -1716,35 +1773,58 @@ export async function listIncome(ctx: TenantContext, raw: Record<string, unknown
   });
 }
 
-export async function saveIncome(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+/** A cleared text field can arrive as an empty string. */
+function blankToNull<T extends object>(input: T): T {
+  return Object.fromEntries(Object.entries(input).map(([key, value]) => [key, value === '' ? null : value])) as T;
+}
+
+async function requireFinanceReferences(
+  tx: DbTx,
+  ctx: TenantContext,
+  categoryRegistry: 'income-categories' | 'expense-categories',
+  input: UpdateIncome & UpdateExpense,
+) {
+  const category = { table: namedRegistryTables[categoryRegistry], label: 'Category' };
+  await requireClubReference(tx, ctx, 'categoryId', input.categoryId, category);
+  await requireClubReferences(tx, ctx, { paymentMethodId: input.paymentMethodId });
+  if (input.squadId) await requireClubSquad(tx, ctx, input.squadId);
+  if (input.fixtureId) await requireClubFixture(tx, ctx, input.fixtureId);
+  if (input.playerId) await requireClubPlayer(tx, ctx, input.playerId);
+  for (const [table, id, message] of [
+    [members, input.memberId, 'Member not found.'],
+    [staff, input.staffId, 'Staff member not found.'],
+  ] as const) {
+    if (!id) continue;
+    const [row] = await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!row) throw Errors.notFound(message);
+  }
+}
+
+export async function createIncome(ctx: TenantContext, input: CreateIncome) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const payload = {
-      categoryId: String(input.categoryId),
-      source: String(input.source),
-      memberId: (input.memberId as string) || null,
-      playerId: (input.playerId as string) || null,
-      amount: String(input.amount),
-      receivedOn: String(input.receivedOn),
-      paymentMethodId: (input.paymentMethodId as string) || null,
-      notes: (input.notes as string) || null,
-      attachmentName: (input.attachmentName as string) || null,
-      attachmentData: (input.attachmentData as string) || null,
-      updatedAt: new Date(),
-    };
-    if (id) {
-      const [row] = await tx
-        .update(income)
-        .set(payload)
-        .where(and(eq(income.id, id), eq(income.tenantId, ctx.tenantId)))
-        .returning();
-      if (!row) throw Errors.notFound();
-      return row;
-    }
+    await requireFinanceReferences(tx, ctx, 'income-categories', input);
     const receiptNumber = await nextDocumentNumber(tx, ctx.tenantId, 'income', 'RCP');
     const [row] = await tx
       .insert(income)
-      .values({ id: newId(), tenantId: ctx.tenantId, receiptNumber, ...payload })
+      .values({ ...blankToNull(input), id: newId(), tenantId: ctx.tenantId, receiptNumber })
       .returning();
+    return row;
+  });
+}
+
+export async function updateIncome(ctx: TenantContext, id: string, input: UpdateIncome) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await requireFinanceReferences(tx, ctx, 'income-categories', input);
+    const [row] = await tx
+      .update(income)
+      .set({ ...blankToNull(input), updatedAt: new Date() })
+      .where(and(eq(income.id, id), eq(income.tenantId, ctx.tenantId)))
+      .returning();
+    if (!row) throw Errors.notFound();
     return row;
   });
 }
@@ -1778,37 +1858,27 @@ export async function listExpenses(ctx: TenantContext, raw: Record<string, unkno
   });
 }
 
-export async function saveExpense(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+export async function createExpense(ctx: TenantContext, input: CreateExpense) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const payload = {
-      categoryId: String(input.categoryId),
-      payee: String(input.payee),
-      squadId: (input.squadId as string) || null,
-      fixtureId: (input.fixtureId as string) || null,
-      playerId: (input.playerId as string) || null,
-      staffId: (input.staffId as string) || null,
-      amount: String(input.amount),
-      incurredOn: String(input.incurredOn),
-      paymentMethodId: (input.paymentMethodId as string) || null,
-      notes: (input.notes as string) || null,
-      attachmentName: (input.attachmentName as string) || null,
-      attachmentData: (input.attachmentData as string) || null,
-      updatedAt: new Date(),
-    };
-    if (id) {
-      const [row] = await tx
-        .update(expenses)
-        .set(payload)
-        .where(and(eq(expenses.id, id), eq(expenses.tenantId, ctx.tenantId)))
-        .returning();
-      if (!row) throw Errors.notFound();
-      return row;
-    }
+    await requireFinanceReferences(tx, ctx, 'expense-categories', input);
     const voucherNumber = await nextDocumentNumber(tx, ctx.tenantId, 'expense', 'EXP');
     const [row] = await tx
       .insert(expenses)
-      .values({ id: newId(), tenantId: ctx.tenantId, voucherNumber, status: 'approved', ...payload })
+      .values({ ...blankToNull(input), id: newId(), tenantId: ctx.tenantId, voucherNumber, status: 'approved' })
       .returning();
+    return row;
+  });
+}
+
+export async function updateExpense(ctx: TenantContext, id: string, input: UpdateExpense) {
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await requireFinanceReferences(tx, ctx, 'expense-categories', input);
+    const [row] = await tx
+      .update(expenses)
+      .set({ ...blankToNull(input), updatedAt: new Date() })
+      .where(and(eq(expenses.id, id), eq(expenses.tenantId, ctx.tenantId)))
+      .returning();
+    if (!row) throw Errors.notFound();
     return row;
   });
 }

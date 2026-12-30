@@ -39,7 +39,9 @@ import {
   staffSchema,
   trainingSessionSchema,
   updateClubSettingsSchema,
+  updateExpenseSchema,
   updateFixtureSchema,
+  updateIncomeSchema,
   updateInjurySchema,
   updateMembershipPlanSchema,
   updateNamedRecordSchema,
@@ -214,8 +216,9 @@ export function createApp() {
     );
     tenant.delete(`/${registry.key}/:id`, requirePermission('config.delete'), validateParams(uuidIdParamSchema), async (req, res, next) => {
       try {
-        await club.deleteNamed(req.tenant!, registry.key, routeParam(req.params.id));
-        res.status(204).end();
+        const kept = await club.deleteNamed(req.tenant!, registry.key, routeParam(req.params.id));
+        if (kept) res.json(kept);
+        else res.status(204).end();
       } catch (error) {
         next(error);
       }
@@ -430,7 +433,7 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.patch('/staff/:id', requirePermission('staff.edit'), validateParams(idOrCodeParamSchema), async (req, res, next) => {
+  tenant.patch('/staff/:id', requirePermission('staff.edit'), validateParams(idOrCodeParamSchema), validateBody(staffSchema), async (req, res, next) => {
     try {
       res.json(await club.saveStaff(req.tenant!, req.body, routeParam(req.params.id)));
     } catch (error) {
@@ -637,14 +640,14 @@ export function createApp() {
   });
   tenant.post('/income', requirePermission('income.create'), validateBody(incomeSchema), async (req, res, next) => {
     try {
-      res.status(201).json(await club.saveIncome(req.tenant!, req.body));
+      res.status(201).json(await club.createIncome(req.tenant!, req.body));
     } catch (error) {
       next(error);
     }
   });
-  tenant.patch('/income/:id', requirePermission('income.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/income/:id', requirePermission('income.edit'), validateParams(uuidIdParamSchema), validateBody(updateIncomeSchema), async (req, res, next) => {
     try {
-      res.json(await club.saveIncome(req.tenant!, req.body, routeParam(req.params.id)));
+      res.json(await club.updateIncome(req.tenant!, routeParam(req.params.id), req.body));
     } catch (error) {
       next(error);
     }
@@ -659,14 +662,14 @@ export function createApp() {
   });
   tenant.post('/expenses', requirePermission('expenses.create'), validateBody(expenseSchema), async (req, res, next) => {
     try {
-      res.status(201).json(await club.saveExpense(req.tenant!, req.body));
+      res.status(201).json(await club.createExpense(req.tenant!, req.body));
     } catch (error) {
       next(error);
     }
   });
-  tenant.patch('/expenses/:id', requirePermission('expenses.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/expenses/:id', requirePermission('expenses.edit'), validateParams(uuidIdParamSchema), validateBody(updateExpenseSchema), async (req, res, next) => {
     try {
-      res.json(await club.saveExpense(req.tenant!, req.body, routeParam(req.params.id)));
+      res.json(await club.updateExpense(req.tenant!, routeParam(req.params.id), req.body));
     } catch (error) {
       next(error);
     }

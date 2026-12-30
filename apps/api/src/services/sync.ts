@@ -38,8 +38,9 @@ import {
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
 import { Errors } from '../errors/app-error.js';
-import { toClientError } from '../errors/client-error.js';
+import { isUniqueViolation, toClientError } from '../errors/client-error.js';
 import { newId } from '../lib/ids.js';
+import { logger } from '../lib/logger.js';
 import { assertSquadAccess, canViewMedical } from './access.js';
 import { saveInjuryInTx, upsertAttendanceRecord } from './club.js';
 import {
@@ -604,6 +605,11 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
 }
 
 function resultFromError(clientTransactionId: string, cause: unknown): SyncResult {
+  if (isUniqueViolation(cause)) {
+    // Not a decision about this record. The phone retries a 500 by itself, but not a 409.
+    logger.error({ err: cause, clientTransactionId }, 'Sync item still collides after a second try');
+    throw Errors.internal();
+  }
   const error = toClientError(cause);
   if (error) {
     if (error.code === 'CONFLICT') {
@@ -675,21 +681,28 @@ async function storeResult(tx: DbTx, ctx: TenantContext, item: SyncTransaction, 
     );
 }
 
+async function applyInSavepoint(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Promise<SyncResult> {
+  await tx.execute(sql`SAVEPOINT apply_sync_item`);
+  try {
+    const applied = await applyOne(tx, ctx, item);
+    await tx.execute(sql`RELEASE SAVEPOINT apply_sync_item`);
+    return applied;
+  } catch (error) {
+    await tx.execute(sql`ROLLBACK TO SAVEPOINT apply_sync_item`);
+    throw error;
+  }
+}
+
 export async function applyTransactions(ctx: TenantContext, transactions: SyncTransaction[]) {
   const results: SyncResult[] = [];
   for (const item of transactions) {
     const result = await withTenantTransaction(ctx.tenantId, async (tx) => {
       const duplicate = await claimTransaction(tx, ctx, item);
       if (duplicate) return duplicate;
-      await tx.execute(sql`SAVEPOINT apply_sync_item`);
-      let applied: SyncResult;
-      try {
-        applied = await applyOne(tx, ctx, item);
-        await tx.execute(sql`RELEASE SAVEPOINT apply_sync_item`);
-      } catch (error) {
-        await tx.execute(sql`ROLLBACK TO SAVEPOINT apply_sync_item`);
-        applied = resultFromError(item.clientTransactionId, error);
-      }
+      const applied = await applyInSavepoint(tx, ctx, item)
+        // Another request saved the same record in between. It is visible now, so the second try gets the usual answer.
+        .catch((error: unknown) => (isUniqueViolation(error) ? applyInSavepoint(tx, ctx, item) : Promise.reject(error)))
+        .catch((error: unknown) => resultFromError(item.clientTransactionId, error));
       await storeResult(tx, ctx, item, applied);
       return applied;
     });

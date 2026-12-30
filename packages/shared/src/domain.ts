@@ -4,13 +4,13 @@ import {
   MAX_STORED_INTEGER,
   calendarDateSchema,
   hasDistinct,
+  moneySchema,
   optionalCalendarDateSchema,
   timestampSchema,
 } from './validation.js';
 
 const optionalText = z.string().trim().max(500).nullable().optional();
 const storedCount = z.coerce.number().int().min(0).max(MAX_STORED_INTEGER);
-const money = z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount.');
 
 export const playerDocumentSchema = z.object({
   id: z.string().min(1),
@@ -69,7 +69,10 @@ export const staffSchema = z.object({
   staffRoleId: z.string().uuid().nullable().optional(),
   phone: optionalText,
   email: z.string().email().nullable().optional().or(z.literal('')),
-  squadIds: z.array(z.string().uuid()).optional(),
+  squadIds: z
+    .array(z.string().uuid())
+    .refine((items) => hasDistinct(items, (item) => item), 'List each squad once.')
+    .optional(),
   userId: z.string().uuid().nullable().optional(),
   documents: z.array(playerDocumentSchema).optional(),
   status: recordStatusSchema.optional(),
@@ -150,7 +153,7 @@ export const memberSchema = z.object({
   company: optionalText,
   batchYear: z.number().int().min(1900).max(2100).nullable().optional(),
   photoData: z.string().max(3_000_000).nullable().optional(),
-  joinedOn: z.string().nullable().optional(),
+  joinedOn: optionalCalendarDateSchema,
   emailOptIn: z.boolean().optional(),
   smsOptIn: z.boolean().optional(),
   status: recordStatusSchema.optional(),
@@ -158,35 +161,46 @@ export const memberSchema = z.object({
 
 export const assignSubscriptionSchema = z.object({
   planId: z.string().uuid(),
-  startDate: z.string().min(8),
+  startDate: calendarDateSchema,
 });
 
 export const renewSubscriptionsSchema = z
   .object({
     memberIds: z.array(z.string().uuid()).min(1, 'Select at least one member.').max(100),
     planId: z.string().uuid(),
-    paidOn: z.string().min(8),
+    paidOn: calendarDateSchema,
     paymentMethodId: z.string().uuid().nullable().optional(),
   })
   .strict();
 
 export const recordPaymentSchema = z.object({
-  amount: money,
-  paidOn: z.string().min(8),
+  amount: moneySchema,
+  paidOn: calendarDateSchema,
   paymentMethodId: z.string().uuid().nullable().optional(),
   notes: optionalText,
 });
+
+const attachment = {
+  attachmentName: z.string().trim().max(200).nullable().optional(),
+  attachmentData: z.string().nullable().optional(),
+};
+const hasChange = (input: Record<string, unknown>) => Object.keys(input).length > 0;
+const NO_CHANGE = 'Send at least one field to change.';
 
 export const incomeSchema = z.object({
   categoryId: z.string().uuid(),
   source: z.string().trim().min(1).max(160),
   memberId: z.string().uuid().nullable().optional(),
   playerId: z.string().uuid().nullable().optional(),
-  amount: money,
-  receivedOn: z.string().min(8),
+  amount: moneySchema,
+  receivedOn: calendarDateSchema,
   paymentMethodId: z.string().uuid().nullable().optional(),
   notes: optionalText,
+  ...attachment,
 });
+export const updateIncomeSchema = incomeSchema.partial().refine(hasChange, NO_CHANGE);
+export type CreateIncome = z.infer<typeof incomeSchema>;
+export type UpdateIncome = z.infer<typeof updateIncomeSchema>;
 
 export const expenseSchema = z.object({
   categoryId: z.string().uuid(),
@@ -195,11 +209,15 @@ export const expenseSchema = z.object({
   fixtureId: z.string().uuid().nullable().optional(),
   playerId: z.string().uuid().nullable().optional(),
   staffId: z.string().uuid().nullable().optional(),
-  amount: money,
-  incurredOn: z.string().min(8),
+  amount: moneySchema,
+  incurredOn: calendarDateSchema,
   paymentMethodId: z.string().uuid().nullable().optional(),
   notes: optionalText,
+  ...attachment,
 });
+export const updateExpenseSchema = expenseSchema.partial().refine(hasChange, NO_CHANGE);
+export type CreateExpense = z.infer<typeof expenseSchema>;
+export type UpdateExpense = z.infer<typeof updateExpenseSchema>;
 
 export const notificationTemplateSchema = z.object({
   name: z.string().trim().min(1).max(120),

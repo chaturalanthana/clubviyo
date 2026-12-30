@@ -95,12 +95,23 @@ export function NamedRegistryPage({
       setEditTarget(null);
       void queryClient.invalidateQueries({ queryKey: [path] });
     },
+    onError: (error) => {
+      if (error instanceof ApiClientError) feedback.fromApi(error.body);
+      else feedback.error('Update failed.');
+    },
   });
   const remove = useMutation({
-    mutationFn: (id: string) => api(`${path}/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    // The API returns the record when it is in use and was made inactive, and nothing when it was deleted.
+    mutationFn: (record: NamedRecord) => api<NamedRecord | undefined>(`${path}/${record.id}`, { method: 'DELETE' }),
+    onSuccess: (kept, record) => {
+      if (kept) feedback.warning(`${record.name} is in use, so it was made inactive instead of deleted.`);
+      else feedback.success(`${record.name} deleted.`);
       setDeleteTarget(null);
       void queryClient.invalidateQueries({ queryKey: [path] });
+    },
+    onError: (error) => {
+      if (error instanceof ApiClientError) feedback.fromApi(error.body);
+      else feedback.error('Delete failed.');
     },
   });
 
@@ -197,10 +208,13 @@ export function NamedRegistryPage({
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title="Delete record"
-        description={deleteTarget ? `Delete ${deleteTarget.name}?` : ''}
+        description={
+          deleteTarget ? `Delete ${deleteTarget.name}? If other records use it, it will be made inactive instead.` : ''
+        }
         confirmLabel="Delete"
+        confirmLoading={remove.isPending}
         onOpenChange={(next) => !next && setDeleteTarget(null)}
-        onConfirm={() => deleteTarget && remove.mutate(deleteTarget.id)}
+        onConfirm={() => deleteTarget && remove.mutate(deleteTarget)}
       />
     </div>
   );

@@ -618,7 +618,9 @@ export async function reverseMatchEventInTx(
       .select()
       .from(matchPerformanceEvents)
       .where(and(eq(matchPerformanceEvents.id, eventId), eq(matchPerformanceEvents.tenantId, ctx.tenantId)))
-      .limit(1);
+      .limit(1)
+      // A second undo waits here, then finds the first one below.
+      .for('update');
     if (!original) throw Errors.notFound('Event not found.');
     await requireFixture(tx, ctx, original.fixtureId);
     await requireRecorder(tx, ctx, original.fixtureId);

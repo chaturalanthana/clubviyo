@@ -242,7 +242,12 @@ paths:
       description: |
         Each item is committed separately. HTTP 200 is returned even when some items fail.
         Batch size is 1 to 100. Replay of the same club + `clientTransactionId` returns `duplicate`
-        plus `originalStatus`. Unknown `type` values are rejected per item.
+        plus `originalStatus`, also when both requests arrive at the same moment.
+        Unknown `type` values are rejected per item.
+        An item that collides with another request saving the same record is applied again
+        once and gets its normal result. If it still collides, the whole request returns 500
+        and that item is not stored. Send the same batch again: items already committed
+        return `duplicate`.
       requestBody:
         required: true
         content:
@@ -258,6 +263,12 @@ paths:
                 $ref: '#/components/schemas/SyncTransactionsResponse'
         '400':
           $ref: '#/components/responses/ValidationFailed'
+        '500':
+          description: INTERNAL. Send the same batch again.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
   /v1/coaching/dashboard:
     get:
       tags: [Coaching]
@@ -1305,6 +1316,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [Configuration]
       operationId: deleteParameter
@@ -1411,6 +1424,8 @@ paths:
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
     delete:
       tags: [Configuration]
       operationId: deleteTemplate

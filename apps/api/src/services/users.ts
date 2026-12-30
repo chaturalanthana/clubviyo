@@ -107,6 +107,12 @@ export async function createUser(
         emailVerifiedAt: new Date(),
       });
     }
+    const [member] = await tx
+      .select({ id: memberships.id })
+      .from(memberships)
+      .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId)))
+      .limit(1);
+    if (member) throw Errors.conflict('This person is already a user of this club.', { email: 'Already a user.' });
     const [role] = await tx
       .select()
       .from(roles)
@@ -123,7 +129,7 @@ export async function createUser(
     });
     const keys = input.permissions?.length ? input.permissions : catalogKeysForRole(input.roleKey);
     const catalog = await tx.select().from(permissions);
-    for (const key of keys) {
+    for (const key of new Set(keys)) {
       const permission = catalog.find((row) => row.key === key);
       if (!permission) continue;
       await tx.insert(membershipPermissions).values({
@@ -198,7 +204,7 @@ export async function updateUser(
     if (input.permissions) {
       await tx.delete(membershipPermissions).where(eq(membershipPermissions.membershipId, membership.id));
       const catalog = await tx.select().from(permissions);
-      for (const key of input.permissions) {
+      for (const key of new Set(input.permissions)) {
         const permission = catalog.find((row) => row.key === key);
         if (!permission) continue;
         await tx.insert(membershipPermissions).values({

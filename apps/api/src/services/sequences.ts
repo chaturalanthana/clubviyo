@@ -6,21 +6,16 @@ import { players, squads, staff } from '../db/schema/rugby.js';
 import { Errors } from '../errors/app-error.js';
 
 export async function nextDocumentNumber(tx: DbTx, tenantId: string, kind: string, prefix: string) {
+  // One statement, so simultaneous requests wait for each other and never read the same value.
   const [row] = await tx
-    .select()
-    .from(documentSequences)
-    .where(and(eq(documentSequences.tenantId, tenantId), eq(documentSequences.kind, kind)))
-    .limit(1);
-  const nextValue = row?.nextValue ?? 1;
-  if (row) {
-    await tx
-      .update(documentSequences)
-      .set({ nextValue: nextValue + 1 })
-      .where(and(eq(documentSequences.tenantId, tenantId), eq(documentSequences.kind, kind)));
-  } else {
-    await tx.insert(documentSequences).values({ tenantId, kind, nextValue: 2 });
-  }
-  return `${prefix}-${String(nextValue).padStart(4, '0')}`;
+    .insert(documentSequences)
+    .values({ tenantId, kind, nextValue: 2 })
+    .onConflictDoUpdate({
+      target: [documentSequences.tenantId, documentSequences.kind],
+      set: { nextValue: sql`${documentSequences.nextValue} + 1` },
+    })
+    .returning({ nextValue: documentSequences.nextValue });
+  return `${prefix}-${String(row!.nextValue - 1).padStart(4, '0')}`;
 }
 
 async function codeTaken(tx: DbTx, tenantId: string, kind: string, code: string): Promise<boolean> {

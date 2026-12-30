@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { calendarDateSchema } from './validation.js';
+import { calendarDateSchema, moneySchema } from './validation.js';
 
 export const recordStatusSchema = z.enum(['active', 'inactive']);
 export type RecordStatus = z.infer<typeof recordStatusSchema>;
@@ -61,7 +61,7 @@ export const membershipPlanSchema = z.object({
 export const createMembershipPlanSchema = z
   .object({
     name: nameSchema,
-    fee: z.string().regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid fee.'),
+    fee: moneySchema,
     billingCycle: billingCycleSchema,
     graceDays: z.coerce.number().int().min(0).max(365),
   })

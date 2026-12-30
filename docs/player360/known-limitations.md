@@ -22,7 +22,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 907–911). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 924–952).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 949–953). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 966–994).
 
 Live check: player detail included both `photoData` and `documents`.
 
@@ -30,18 +30,13 @@ Live check: player detail included both `photoData` and `documents`.
 
 `PATCH` on a sport, measurement unit or option set with neither `name` nor `code` returns `400`, for example a body with only `status`. The ERP always sends the name.
 
-### Invalid requests outside Player 360 can still return 500
+### Deleting a user who has recorded something returns 500
 
-Player 360 configuration, coaching, recording and sync requests return `4xx` for malformed IDs, dates and numbers, repeated entries, and references that are unknown or belong to another club. In sync, an invalid item is `rejected` and the rest of the batch is applied.
+`DELETE /v1/users/:id` deletes the user's account when no other club uses it. If another record still points to that account, for example as a match recorder, the database refuses and the request returns `500` with code `INTERNAL`. Nothing is changed. Setting the user inactive with `PATCH /v1/users/:id/status` works. Whether delete should instead remove access and keep the account is a product decision.
 
-These still return `500` with code `INTERNAL`:
+### A record deleted while another request is saving a link to it can return 500
 
-- creating or updating staff with a malformed, unknown or repeated reference
-- `GET`, `POST` and `PATCH` on income and expenses with a malformed or unknown `categoryId`, and `PATCH` with an empty body
-- creating a member with an invalid date
-- creating a membership plan with a fee too large to store
-
-Deleting an in-use registry record, such as a player position assigned to a player, also returns `500`. `deleteNamed` in `apps/api/src/services/club.ts` tries to mark the record inactive instead, but the failed delete has already aborted the transaction.
+References are checked before saving. If the referenced record is deleted between the check and the save, the save returns `500` and nothing is stored. Sending the request again returns the normal `400` or `404`.
 
 ### Config pull omits scoring fields
 
@@ -76,11 +71,13 @@ The setting has no history. Turning a status on or off changes the rate for ever
 - Coaching dashboard `squadId` is checked in the service, not as a Zod query schema. A missing or malformed value returns `400`.
 - `GET /v1/players` still returns medical and guardian fields, redacted without `medical.view`.
 - Online attendance, availability and injury writes require an active option code. Sync also accepts a deactivated code that is still in the set.
+- Deleting a named registry record that is in use, such as a player position assigned to a player, makes it inactive and returns `200` with the record. The records that use it are not changed. An unused record is deleted and returns `204`.
+- When two requests create the same ID, or save the same next version of a parameter or template, at the same moment, one succeeds and the other returns `409`.
 - The earlier undo gap and the earlier `since`-pull miss were fixed. A create-only recorder can undo their own event. A row committed during a pull is returned on the next pull.
 
 ### Dashboard upcoming fixtures omit the opponent
 
-`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 441). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
+`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 444). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
 
 Live check: the dashboard payload for the seeded squad listed upcoming fixtures with no opponent fields. `GET /v1/fixtures` and `GET /v1/opposition-teams` both returned `200`.
 

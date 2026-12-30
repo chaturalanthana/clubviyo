@@ -2,6 +2,7 @@ import { ErrorCode } from '@cluberp/shared';
 import { AppError, Errors } from './app-error.js';
 
 const UNIQUE_VIOLATION = '23505';
+const FOREIGN_KEY_VIOLATION = '23503';
 /** Postgres cannot store a NUL character in `text` (22021) or `jsonb` (22P05). */
 const UNSUPPORTED_CHARACTER = new Set(['22021', '22P05']);
 
@@ -19,11 +20,19 @@ export function isUniqueViolation(error: unknown): boolean {
   return hasSqlState(error, (code) => code === UNIQUE_VIOLATION);
 }
 
+export function isForeignKeyViolation(error: unknown): boolean {
+  return hasSqlState(error, (code) => code === FOREIGN_KEY_VIOLATION);
+}
+
 /** Returns null when the failure is not the caller's fault and must stay a 500. */
 export function toClientError(error: unknown): AppError | null {
   if (error instanceof AppError) return error;
   if (hasSqlState(error, (code) => typeof code === 'string' && UNSUPPORTED_CHARACTER.has(code))) {
     return Errors.validation('Text contains an unsupported character.');
+  }
+  // Services check for duplicates first, so this is a second request that saved the same ID, code or version in between.
+  if (isUniqueViolation(error)) {
+    return Errors.conflict('This record already exists or was changed by someone else. Refresh and try again.');
   }
   if (error instanceof URIError) return Errors.validation('Request path is invalid.');
   if (!(error instanceof Error) || !('type' in error) || !('status' in error)) return null;
