@@ -18,6 +18,7 @@ object OfflineAccessPolicy {
         policy: OfflinePolicy = OfflinePolicy(),
     ): OfflineAccess {
         if (lastServerCheckEpochMs == null) return OfflineAccess.RECORDINGS_ONLY
+        if (nowEpochMs < lastServerCheckEpochMs) return OfflineAccess.RECORDINGS_ONLY
         val elapsedHours = (nowEpochMs - lastServerCheckEpochMs) / 3_600_000.0
         return when {
             elapsedHours <= policy.medicalAccessHours -> OfflineAccess.FULL

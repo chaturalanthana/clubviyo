@@ -18,6 +18,7 @@ import com.clubviyo.player360.core.data.db.CachedMatchEventEntity
 import com.clubviyo.player360.core.data.db.CachedMatchRecordersEntity
 import com.clubviyo.player360.core.data.db.DatabaseProvider
 import com.clubviyo.player360.core.data.db.LocalMatchEventEntity
+import com.clubviyo.player360.core.data.db.LocalSave
 import com.clubviyo.player360.core.data.db.OutboxEntity
 import com.clubviyo.player360.core.data.db.OutboxStatus
 import com.clubviyo.player360.core.data.sync.SyncEngine
@@ -90,6 +91,7 @@ class MatchDayRepository @Inject constructor(
 
     suspend fun fixtures(): List<MatchDayFixture> {
         val gate = featureAccess.current()
+        if (!gate.canReadCache()) return emptyList()
         val squadNames = gate.context?.squads.orEmpty().associate { it.id to it.name }
         val cached = cachedFixtures(gate.squadIds, squadNames)
         if (cached.isNotEmpty()) return cached
@@ -160,16 +162,18 @@ class MatchDayRepository @Inject constructor(
         val canRecord = canCreate && (!assignedOnly || isRecorder) && gate.canReadCache()
         val blocked = when {
             !gate.can("fixtures.view") -> "You do not have permission to view fixtures."
+            !gate.canReadCache() -> "Cached match data expired. Connect to refresh. Unsent recordings are kept."
             !canCreate -> "You do not have permission to record match events."
             assignedOnly && !isRecorder -> "Only assigned recorders can record this match."
             else -> null
         }
+        val cacheOpen = gate.canReadCache()
         return MatchDayBoard(
-            fixture = fixture,
-            players = players,
-            tiles = tiles,
-            templateName = matchTemplate(squadId)?.name,
-            serverEvents = server,
+            fixture = if (cacheOpen) fixture else null,
+            players = if (cacheOpen) players else emptyList(),
+            tiles = if (cacheOpen) tiles else emptyList(),
+            templateName = if (cacheOpen) matchTemplate(squadId)?.name else null,
+            serverEvents = if (cacheOpen) server else emptyList(),
             localEvents = local,
             recorderIds = recorderIds,
             canRecord = canRecord,
@@ -195,26 +199,28 @@ class MatchDayRepository @Inject constructor(
                 recordedAt = occurredAt,
             ),
         ).jsonObject
-        db.withTransaction {
-            db.localMatchEventDao().upsert(
-                LocalMatchEventEntity(
-                    clientTransactionId = clientTransactionId,
-                    fixtureId = fixtureId,
-                    squadId = board.fixture?.squadId,
-                    playerId = playerId,
-                    parameterVersionId = tile.parameterVersionId,
-                    eventCode = tile.code,
-                    eventKind = "event",
-                    reversesClientTransactionId = null,
-                    reversesServerId = null,
-                    serverId = null,
-                    pending = true,
-                    recordedBy = sessionStore.snapshot().user?.id,
-                    occurredAt = occurredAt,
-                    createdAtEpochMs = System.currentTimeMillis(),
-                ),
-            )
-            db.outboxDao().upsert(outbox(clientTransactionId, "match.event", occurredAt, board.fixture?.squadId, payload))
+        LocalSave.run {
+            db.withTransaction {
+                db.localMatchEventDao().upsert(
+                    LocalMatchEventEntity(
+                        clientTransactionId = clientTransactionId,
+                        fixtureId = fixtureId,
+                        squadId = board.fixture?.squadId,
+                        playerId = playerId,
+                        parameterVersionId = tile.parameterVersionId,
+                        eventCode = tile.code,
+                        eventKind = "event",
+                        reversesClientTransactionId = null,
+                        reversesServerId = null,
+                        serverId = null,
+                        pending = true,
+                        recordedBy = sessionStore.snapshot().user?.id,
+                        occurredAt = occurredAt,
+                        createdAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
+                db.outboxDao().upsert(outbox(clientTransactionId, "match.event", occurredAt, board.fixture?.squadId, payload))
+            }
         }
         syncScheduler.enqueueNow()
         return clientTransactionId
