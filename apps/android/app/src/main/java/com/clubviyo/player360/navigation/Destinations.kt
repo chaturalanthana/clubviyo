@@ -1,0 +1,35 @@
+package com.clubviyo.player360.navigation
+
+import com.clubviyo.player360.core.data.auth.Permissions
+
+data class AppDestination(
+    val route: String,
+    val label: String,
+    val permission: String?,
+)
+
+object Destinations {
+    const val LOGIN = "login"
+    const val CHANGE_PASSWORD = "change-password"
+    const val HOME = "home"
+    const val DASHBOARD = "dashboard"
+    const val ATTENDANCE = "attendance"
+    const val REGISTRY = "registry"
+    const val ASSESSMENTS = "assessments"
+    const val MATCH_DAY = "match-day"
+    const val PROFILE = "profile"
+
+    val featureDestinations = listOf(
+        AppDestination(DASHBOARD, "Dashboard", "dashboard.view"),
+        AppDestination(ATTENDANCE, "Attendance", "training.view"),
+        AppDestination(REGISTRY, "Players", "players.view"),
+        AppDestination(ASSESSMENTS, "Assess", "players.view"),
+        AppDestination(MATCH_DAY, "Match", "fixtures.view"),
+        AppDestination(PROFILE, "Profile", "players.view"),
+    )
+
+    fun visibleFeatures(permissions: Collection<String>): List<AppDestination> =
+        featureDestinations.filter { destination ->
+            destination.permission == null || Permissions.has(permissions, destination.permission)
+        }
+}

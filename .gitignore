@@ -16,5 +16,11 @@ Thumbs.db
 apps/web/dist
 apps/api/dist
 apps/worker/dist
+apps/android/.gradle/
+apps/android/.kotlin/
+apps/android/**/build/
+apps/android/local.properties
+apps/android/.idea/
+apps/android/*.iml
 packages/*/dist
 infra/database/dist

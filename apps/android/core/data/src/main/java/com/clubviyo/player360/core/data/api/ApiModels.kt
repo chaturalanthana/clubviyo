@@ -1,0 +1,381 @@
+package com.clubviyo.player360.core.data.api
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+
+@Serializable
+data class ApiErrorBody(
+    val code: String,
+    val message: String,
+    val correlationId: String,
+    val fields: Map<String, String>? = null,
+)
+
+@Serializable
+data class LoginRequest(
+    val email: String,
+    val password: String,
+)
+
+@Serializable
+data class UserDto(
+    val id: String,
+    val email: String,
+    val displayName: String,
+    val mustChangePassword: Boolean = false,
+)
+
+@Serializable
+data class MembershipDto(
+    val tenantId: String,
+    val tenantName: String,
+    val roleId: String,
+    val roleKey: String,
+    val permissions: List<String> = emptyList(),
+)
+
+@Serializable
+data class LoginResponse(
+    val accessToken: String,
+    val user: UserDto,
+    val memberships: List<MembershipDto> = emptyList(),
+    val tenantId: String? = null,
+)
+
+@Serializable
+data class RefreshResponse(
+    val accessToken: String,
+)
+
+@Serializable
+data class MeResponse(
+    val user: UserDto,
+    val memberships: List<MembershipDto> = emptyList(),
+)
+
+@Serializable
+data class ChangePasswordRequest(
+    val currentPassword: String? = null,
+    val newPassword: String,
+)
+
+@Serializable
+data class OkResponse(
+    val ok: Boolean = true,
+)
+
+@Serializable
+data class ClubDto(
+    val id: String,
+    val name: String,
+    val timezone: String,
+)
+
+@Serializable
+data class MembershipContextDto(
+    val roleId: String,
+    val roleKey: String,
+    val permissions: List<String> = emptyList(),
+    val squadScope: String = "all",
+)
+
+@Serializable
+data class SquadSummaryDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val seasonId: String? = null,
+    val sportId: String? = null,
+    val status: String = "active",
+)
+
+@Serializable
+data class SeasonDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val startDate: String,
+    val endDate: String,
+    val status: String = "active",
+)
+
+@Serializable
+data class OfflinePolicyDto(
+    val normalAccessHours: Int = 72,
+    val medicalAccessHours: Int = 24,
+)
+
+@Serializable
+data class MeContextResponse(
+    val user: UserDto,
+    val club: ClubDto,
+    val membership: MembershipContextDto,
+    val squads: List<SquadSummaryDto> = emptyList(),
+    val seasons: List<SeasonDto> = emptyList(),
+    val offlinePolicy: OfflinePolicyDto = OfflinePolicyDto(),
+    val serverTime: String,
+)
+
+@Serializable
+data class IdListDelta<T>(
+    val upserts: List<T> = emptyList(),
+    val ids: List<String> = emptyList(),
+)
+
+@Serializable
+data class NamedRecordDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val status: String = "active",
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class SportDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val status: String = "active",
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class MeasurementUnitDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val symbol: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class OptionItemDto(
+    val id: String,
+    val code: String,
+    val label: String,
+    val sortOrder: Int = 0,
+    val status: String = "active",
+)
+
+@Serializable
+data class OptionSetDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val items: List<OptionItemDto> = emptyList(),
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class ParameterDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val versionId: String,
+    val version: Int,
+    val valueType: String,
+    val unitId: String? = null,
+    val optionSetId: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class TemplateDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val kind: String,
+    val versionId: String,
+    val version: Int,
+    val sportId: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class SyncConfigResponse(
+    val nextCursor: String? = null,
+    val serverTime: String,
+    val hasMore: Boolean = false,
+    val sports: IdListDelta<SportDto> = IdListDelta(),
+    val measurementUnits: IdListDelta<MeasurementUnitDto> = IdListDelta(),
+    val optionSets: IdListDelta<OptionSetDto> = IdListDelta(),
+    val parameters: IdListDelta<ParameterDto> = IdListDelta(),
+    val templates: IdListDelta<TemplateDto> = IdListDelta(),
+    val positions: IdListDelta<NamedRecordDto> = IdListDelta(),
+    val ageGroups: IdListDelta<NamedRecordDto> = IdListDelta(),
+    val venues: IdListDelta<NamedRecordDto> = IdListDelta(),
+)
+
+@Serializable
+data class PlayerSyncDto(
+    val id: String,
+    val code: String,
+    val firstName: String,
+    val lastName: String,
+    val dateOfBirth: String? = null,
+    val positionId: String? = null,
+    val squadId: String? = null,
+    val jerseyNumber: String? = null,
+    val status: String = "active",
+    val photoUpdatedAt: String? = null,
+    val updatedAt: String? = null,
+    val medicalNotes: String? = null,
+)
+
+@Serializable
+data class TrainingSessionSyncDto(
+    val id: String,
+    val squadId: String,
+    val venueId: String? = null,
+    val startsAt: String,
+    val notes: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class AttendanceSyncDto(
+    val id: String,
+    val sessionId: String,
+    val playerId: String,
+    val status: String,
+    val remarks: String? = null,
+    val recordedBy: String? = null,
+    val recordedAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class FixtureSyncDto(
+    val id: String,
+    val squadId: String? = null,
+    val seasonId: String? = null,
+    val opponentId: String? = null,
+    val venueId: String? = null,
+    val homeAway: String = "home",
+    val kickoffAt: String,
+    val status: String = "scheduled",
+    val period: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class MatchSquadSyncDto(
+    val id: String,
+    val fixtureId: String,
+    val playerId: String,
+    val jerseyNumber: String? = null,
+)
+
+@Serializable
+data class AvailabilitySyncDto(
+    val id: String,
+    val playerId: String,
+    val status: String,
+    val effectiveOn: String,
+    val notes: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class InjurySyncDto(
+    val id: String,
+    val playerId: String,
+    val injuryTypeId: String? = null,
+    val occurredOn: String,
+    val severity: String,
+    val expectedReturnOn: String? = null,
+    val notes: String? = null,
+    val status: String = "open",
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class SyncSquadResponse(
+    val squadId: String,
+    val nextCursor: String? = null,
+    val serverTime: String,
+    val hasMore: Boolean = false,
+    val players: IdListDelta<PlayerSyncDto> = IdListDelta(),
+    val trainingSessions: IdListDelta<TrainingSessionSyncDto> = IdListDelta(),
+    val attendance: IdListDelta<AttendanceSyncDto> = IdListDelta(),
+    val fixtures: IdListDelta<FixtureSyncDto> = IdListDelta(),
+    val matchSquad: IdListDelta<MatchSquadSyncDto> = IdListDelta(),
+    val availability: IdListDelta<AvailabilitySyncDto> = IdListDelta(),
+    val injuries: IdListDelta<InjurySyncDto> = IdListDelta(),
+)
+
+@Serializable
+data class ClientTransactionDto(
+    val clientTransactionId: String,
+    val type: String,
+    val occurredAt: String,
+    val squadId: String? = null,
+    val payload: JsonObject,
+)
+
+@Serializable
+data class SyncTransactionsRequest(
+    val transactions: List<ClientTransactionDto>,
+)
+
+@Serializable
+data class TransactionErrorDto(
+    val code: String,
+    val message: String,
+    val fields: Map<String, String>? = null,
+)
+
+@Serializable
+data class TransactionConflictDto(
+    val reason: String,
+    val serverRecord: JsonObject? = null,
+)
+
+@Serializable
+data class TransactionResultDto(
+    val clientTransactionId: String,
+    val status: String,
+    val serverId: String? = null,
+    val error: TransactionErrorDto? = null,
+    val conflict: TransactionConflictDto? = null,
+)
+
+@Serializable
+data class SyncTransactionsResponse(
+    val results: List<TransactionResultDto> = emptyList(),
+)
+
+object ApiHeaders {
+    const val TENANT = "x-tenant-id"
+    const val CORRELATION = "x-correlation-id"
+    const val AUTHORIZATION = "Authorization"
+}
+
+object TransactionStatus {
+    const val APPLIED = "applied"
+    const val DUPLICATE = "duplicate"
+    const val REJECTED = "rejected"
+    const val CONFLICT = "conflict"
+}
+
+@Serializable
+data class PageMeta(
+    val limit: Int,
+    val nextCursor: String? = null,
+    val offset: Int? = null,
+    val total: Int? = null,
+    val hasMore: Boolean = false,
+)
+
+@Serializable
+data class ListResponse<T>(
+    val items: List<T>,
+    val page: PageMeta,
+    val sort: String,
+    val filters: Map<String, String> = emptyMap(),
+)
+
+@Suppress("unused")
+private val serialNameKeep = SerialName("keep")
