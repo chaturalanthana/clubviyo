@@ -39,7 +39,7 @@ tags:
   - name: Recording
     description: Assessments, match events, availability and injuries.
   - name: Configuration
-    description: Sports, units, option sets, parameters, templates and targets.
+    description: Squads, sports, units, option sets, parameters, templates and targets.
   - name: Registries
     description: Named lists coaches can read without config.view.
 security:
@@ -620,7 +620,7 @@ paths:
       tags: [Recording]
       operationId: submitMatchEvent
       summary: Record a match event
-      description: Requires `performance.create`. Recorder check applies when recorders are assigned. REST accepts a body with only `playerId`. Sync `match.event` requires `parameterVersionId` or `eventCode`.
+      description: Requires `performance.create`. Recorder check applies when recorders are assigned. `parameterVersionId` or a non-blank `eventCode` is required, otherwise the response is 400. Sync `match.event` applies the same rule and returns a `rejected` result.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -783,12 +783,90 @@ paths:
                 $ref: '#/components/schemas/InjuryUpdate'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /v1/squads:
+    get:
+      tags: [Configuration]
+      operationId: listSquads
+      summary: List squads
+      description: Requires `squads.view`. Callers with `assigned` squad scope see only their squads.
+      responses:
+        '200':
+          description: Squads
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Squad'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Configuration]
+      operationId: createSquad
+      summary: Create a squad
+      description: Requires `squads.create`. `sportId` must be a sport in the caller's club.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSquadRequest'
+      responses:
+        '201':
+          description: Squad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Squad'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /v1/squads/{id}:
+    patch:
+      tags: [Configuration]
+      operationId: updateSquad
+      summary: Update a squad
+      description: |
+        Requires `squads.edit`. Omitted fields keep their value. `sportId` null clears the sport.
+        A sport that is unknown or belongs to another club returns 400.
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSquadRequest'
+      responses:
+        '200':
+          description: Squad
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Squad'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /v1/sports:
     get:
       tags: [Configuration]
       operationId: listSports
       summary: List sports
-      description: Requires `config.view` or `performance.view` or `performance.administer` or `injuries.view` or `injuries.edit` or `medical.view`.
+      description: Requires `config.view` or `performance.view` or `performance.administer` or `squads.view`.
       responses:
         '200':
           $ref: '#/components/responses/SportList'
@@ -1078,7 +1156,7 @@ paths:
       tags: [Configuration]
       operationId: updateOptionItem
       summary: Update an option item
-      description: Requires `config.edit` or `performance.administer`. Path IDs are not UUID-validated on this route.
+      description: Requires `config.edit` or `performance.administer`. A malformed set or item ID returns 400. An unknown one returns 404.
       parameters:
         - $ref: '#/components/parameters/UuidId'
         - name: itemId
@@ -1086,6 +1164,7 @@ paths:
           required: true
           schema:
             type: string
+            format: uuid
       requestBody:
         required: true
         content:
@@ -1099,10 +1178,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OptionItem'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /v1/parameters:
     get:
       tags: [Configuration]
@@ -1860,6 +1945,79 @@ components:
         serverTime:
           type: string
           format: date-time
+    Squad:
+      type: object
+      additionalProperties: true
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        ageGroupId:
+          type: string
+          format: uuid
+          nullable: true
+        seasonId:
+          type: string
+          format: uuid
+          nullable: true
+        sportId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Match Day uses it to pick the match template.
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+    CreateSquadRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        ageGroupId:
+          type: string
+          format: uuid
+          nullable: true
+        seasonId:
+          type: string
+          format: uuid
+          nullable: true
+        sportId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Match Day uses it to pick the match template.
+        status:
+          $ref: '#/components/schemas/RecordStatus'
+    UpdateSquadRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        ageGroupId:
+          type: string
+          format: uuid
+          nullable: true
+        seasonId:
+          type: string
+          format: uuid
+          nullable: true
+        sportId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Match Day uses it to pick the match template.
+        status:
+          $ref: '#/components/schemas/RecordStatus'
     SquadSummary:
       type: object
       properties:
@@ -2663,6 +2821,9 @@ components:
       type: object
       additionalProperties: false
       required: [playerId]
+      anyOf:
+        - required: [parameterVersionId]
+        - required: [eventCode]
       properties:
         id:
           type: string
@@ -2675,6 +2836,7 @@ components:
           format: uuid
         eventCode:
           type: string
+          minLength: 1
           maxLength: 80
         period:
           type: string

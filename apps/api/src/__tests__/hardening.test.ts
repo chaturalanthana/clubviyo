@@ -196,6 +196,133 @@ describe('hardening api', () => {
     const templates = ((config.json?.templates as { upserts: Array<{ code: string; sportId: string }> }).upserts ?? []);
     expect(parameters).toEqual(expect.arrayContaining(['four_hard', 'six_hard']));
     expect(templates.some((row) => row.code === 'cricket_match_hard' && row.sportId === sportId)).toBe(true);
+
+    const squad = await api(club.adminToken, club.tenantId, 'POST', '/v1/squads', { name: 'Cricket XI', sportId });
+    expect(squad.status).toBe(201);
+    expect(squad.json?.sportId).toBe(sportId);
+    expect(await contextSportId(String(squad.json?.id))).toBe(sportId);
+  });
+
+  it('sets, keeps and clears a squad sport, and leaves squads without one working', async () => {
+    const sport = await api(club.adminToken, club.tenantId, 'POST', '/v1/sports', { name: 'Hockey', code: 'hockey_hard' });
+    const sportId = String(sport.json?.id);
+    expect(await contextSportId(club.squadId)).toBeNull();
+
+    const renamed = await patchSquad({ name: 'Senior A', ageGroupId: null, seasonId: null, sportId: null, status: 'active' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.json).toMatchObject({ name: 'Senior A', sportId: null });
+
+    const assigned = await patchSquad({ sportId });
+    expect(assigned.status).toBe(200);
+    expect(assigned.json).toMatchObject({ name: 'Senior A', sportId, status: 'active' });
+    expect(await contextSportId(club.squadId)).toBe(sportId);
+
+    const omitted = await patchSquad({ name: 'Senior' });
+    expect(omitted.json).toMatchObject({ name: 'Senior', sportId });
+
+    const cleared = await patchSquad({ sportId: null });
+    expect(cleared.status).toBe(200);
+    expect(cleared.json).toMatchObject({ name: 'Senior', sportId: null });
+    expect(await contextSportId(club.squadId)).toBeNull();
+  });
+
+  it('rejects a squad sport that is unknown, malformed or from another club', async () => {
+    const foreign = await api(otherAdminToken, otherClubId, 'POST', '/v1/sports', { name: 'Netball', code: 'netball_hard' });
+    expect(foreign.status).toBe(201);
+    for (const sportId of [String(foreign.json?.id), crypto.randomUUID(), 'not-a-uuid']) {
+      const created = await api(club.adminToken, club.tenantId, 'POST', '/v1/squads', { name: 'Wrong sport', sportId });
+      const updated = await patchSquad({ sportId });
+      for (const response of [created, updated]) {
+        expect(response.status).toBe(400);
+        expect(response.json?.code).toBe('VALIDATION_FAILED');
+        expect(response.json?.fields).toHaveProperty('sportId');
+      }
+    }
+    expect(await contextSportId(club.squadId)).toBeNull();
+    const listed = await api(club.adminToken, club.tenantId, 'GET', '/v1/squads');
+    expect((listed.json?.items as Array<{ name: string }>).map((row) => row.name)).not.toContain('Wrong sport');
+  });
+
+  it('rejects a match event with neither parameterVersionId nor eventCode on REST and sync', async () => {
+    const parameter = await api(club.adminToken, club.tenantId, 'POST', '/v1/parameters', {
+      name: 'Goal',
+      code: 'goal_hard',
+      definition: { valueType: 'integer' },
+    });
+    const fixture = await api(club.adminToken, club.tenantId, 'POST', '/v1/fixtures', {
+      squadId: club.squadId,
+      homeAway: 'home',
+      kickoffAt: '2026-12-31T10:00:00.000Z',
+    });
+    const eventsPath = `/v1/fixtures/${String(fixture.json?.id)}/performance-events`;
+    const playerId = club.playerId;
+    const send = async (event: Record<string, unknown>) => {
+      const response = await api(club.adminToken, club.tenantId, 'POST', '/v1/sync/transactions', {
+        transactions: [
+          { clientTransactionId: crypto.randomUUID(), type: 'match.event', payload: { fixtureId: fixture.json?.id, ...event } },
+        ],
+      });
+      expect(response.status).toBe(200);
+      return (response.json?.results as Array<{ status: string; error?: { code: string; fields?: unknown } }>)[0];
+    };
+    const fields = { parameterVersionId: 'parameterVersionId or eventCode is required.' };
+
+    for (const blank of [{ playerId }, { playerId, eventCode: '  ' }]) {
+      const rest = await api(club.adminToken, club.tenantId, 'POST', eventsPath, blank);
+      expect(rest.status).toBe(400);
+      expect(rest.json).toMatchObject({ code: 'VALIDATION_FAILED', fields });
+      expect(await send(blank)).toMatchObject({ status: 'rejected', error: { code: 'VALIDATION_FAILED', fields } });
+    }
+    const empty = await api(club.adminToken, club.tenantId, 'GET', eventsPath);
+    expect(empty.json?.items).toEqual([]);
+
+    for (const event of [
+      { playerId, eventCode: 'goal_hard' },
+      { playerId, parameterVersionId: parameter.json?.versionId },
+    ]) {
+      expect((await api(club.adminToken, club.tenantId, 'POST', eventsPath, event)).status).toBe(201);
+      expect((await send(event))?.status).toBe('applied');
+    }
+  });
+
+  it('returns 400 for malformed IDs and 404 for unknown IDs on configuration routes', async () => {
+    const sets = await api(club.adminToken, club.tenantId, 'GET', '/v1/option-sets');
+    const setId = (sets.json?.items as Array<{ id: string }>)[0]!.id;
+    const unknown = crypto.randomUUID();
+    const collections: Array<[string, string[]]> = [
+      ['sports', ['PATCH', 'DELETE']],
+      ['measurement-units', ['PATCH', 'DELETE']],
+      ['option-sets', ['GET', 'PATCH', 'DELETE']],
+      ['parameters', ['GET', 'PATCH', 'DELETE']],
+      ['templates', ['GET', 'PATCH', 'DELETE']],
+      ['performance-targets', ['PATCH', 'DELETE']],
+    ];
+    const cases: Array<[string, string, number]> = [
+      ...collections.flatMap(([name, methods]) =>
+        methods.flatMap((method): Array<[string, string, number]> => [
+          [method, `/v1/${name}/not-a-uuid`, 400],
+          [method, `/v1/${name}/${unknown}`, 404],
+        ]),
+      ),
+      ['PATCH', '/v1/option-sets/not-a-uuid/items/also-bad', 400],
+      ['PATCH', `/v1/option-sets/not-a-uuid/items/${unknown}`, 400],
+      ['PATCH', `/v1/option-sets/${setId}/items/not-a-uuid`, 400],
+      ['PATCH', `/v1/option-sets/${setId}/items/${unknown}`, 404],
+      ['PATCH', `/v1/option-sets/${unknown}/items/${unknown}`, 404],
+      ['GET', '/v1/fixtures/not-a-uuid/squad', 400],
+      ['GET', '/v1/fixtures/not-a-uuid/recorders', 400],
+    ];
+    const patchBody = (path: string) =>
+      path.includes('/items/') ? { label: 'X' } : path.includes('/performance-targets/') ? { status: 'active' } : { name: 'X' };
+    for (const [method, path, status] of cases) {
+      const response = await api(club.adminToken, club.tenantId, method, path, method === 'PATCH' ? patchBody(path) : undefined);
+      expect({ method, path, status: response.status }).toEqual({ method, path, status });
+    }
+    const posted = await api(club.adminToken, club.tenantId, 'POST', '/v1/option-sets/not-a-uuid/items', {
+      code: 'x',
+      label: 'X',
+    });
+    expect(posted.status).toBe(400);
   });
 
   it('scenario H returns duplicate for a replayed match event', async () => {
@@ -231,6 +358,15 @@ describe('hardening api', () => {
     }
   });
 });
+
+function patchSquad(body: Record<string, unknown>) {
+  return api(club.adminToken, club.tenantId, 'PATCH', `/v1/squads/${club.squadId}`, body);
+}
+
+async function contextSportId(squadId: string) {
+  const context = await api(club.adminToken, club.tenantId, 'GET', '/v1/me/context');
+  return (context.json?.squads as Array<{ id: string; sportId: string | null }>).find((row) => row.id === squadId)?.sportId;
+}
 
 async function seedClub(): Promise<ClubFixture> {
   const { withTransaction } = await import('../db/tenant-tx.js');

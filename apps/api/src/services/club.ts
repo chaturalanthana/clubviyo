@@ -3,6 +3,7 @@ import {
   addBillingCycle,
   resolveMemberStatus,
   type NamedRegistryKey,
+  type UpdateSquad,
 } from '@cluberp/shared';
 import { and, desc, eq, ilike, inArray, sql } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
@@ -43,6 +44,7 @@ import {
   squadIdsForQuery,
 } from './access.js';
 import { memberships } from '../db/schema/rbac.js';
+import { requireSport } from './performance-config.js';
 import { assertStatusOption } from './status-options.js';
 import { sendMemberWelcomeEmail } from './member-welcome-email.js';
 import { sendSubscriptionPaymentEmail } from './subscription-payment-email.js';
@@ -1117,16 +1119,8 @@ export async function setSquadPlayers(
   });
 }
 
-export async function saveSquad(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
+export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: string) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const payload = {
-      name: String(input.name ?? ''),
-      ageGroupId: (input.ageGroupId as string) || null,
-      seasonId: (input.seasonId as string) || null,
-      sportId: (input.sportId as string) || null,
-      status: (input.status as string) || 'active',
-      updatedAt: new Date(),
-    };
     if (id) {
       assertSquadAccess(ctx, id, 'Squad not found.');
       const [existing] = await tx
@@ -1135,18 +1129,38 @@ export async function saveSquad(ctx: TenantContext, input: Record<string, unknow
         .where(and(eq(squads.id, id), eq(squads.tenantId, ctx.tenantId)))
         .limit(1);
       if (!existing) throw Errors.notFound();
-      if (input.sportId === undefined) payload.sportId = existing.sportId;
+      if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
       const [row] = await tx
         .update(squads)
-        .set(payload)
+        .set({
+          name: input.name ?? existing.name,
+          ageGroupId: input.ageGroupId === undefined ? existing.ageGroupId : input.ageGroupId,
+          seasonId: input.seasonId === undefined ? existing.seasonId : input.seasonId,
+          sportId: input.sportId === undefined ? existing.sportId : input.sportId,
+          status: input.status ?? existing.status,
+          updatedAt: new Date(),
+        })
         .where(and(eq(squads.id, id), eq(squads.tenantId, ctx.tenantId)))
         .returning();
       if (!row) throw Errors.notFound();
       return row;
     }
     if (ctx.squadScope === 'assigned') throw Errors.forbidden('Assigned squad scope cannot create squads.');
+    await requireSport(tx, ctx.tenantId, input.sportId);
     const code = await nextCode(tx, ctx.tenantId, 'squads', 'SQD');
-    const [row] = await tx.insert(squads).values({ id: newId(), tenantId: ctx.tenantId, code, ...payload }).returning();
+    const [row] = await tx
+      .insert(squads)
+      .values({
+        id: newId(),
+        tenantId: ctx.tenantId,
+        code,
+        name: input.name ?? '',
+        ageGroupId: input.ageGroupId ?? null,
+        seasonId: input.seasonId ?? null,
+        sportId: input.sportId ?? null,
+        status: input.status ?? 'active',
+      })
+      .returning();
     return row;
   });
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assessmentValueInputSchema } from './performance.js';
+import { assessmentValueInputSchema, identifiesMatchEvent, unidentifiedMatchEventIssue } from './performance.js';
 
 const optionalText = z.string().trim().max(500).nullable().optional();
 
@@ -48,7 +48,8 @@ export const matchEventPayloadSchema = z
     numericValue: z.number().nullable().optional(),
     recordedAt: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .refine(identifiesMatchEvent, unidentifiedMatchEventIssue);
 
 export const matchEventReversalPayloadSchema = z
   .object({

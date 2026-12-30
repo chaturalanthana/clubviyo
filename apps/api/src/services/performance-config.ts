@@ -64,7 +64,7 @@ function rethrowDuplicateCode(error: unknown, message: string): never {
   throw error;
 }
 
-async function requireSport(tx: DbTx, tenantId: string, sportId: string | null | undefined) {
+export async function requireSport(tx: DbTx, tenantId: string, sportId: string | null | undefined) {
   if (!sportId) return;
   const [row] = await tx
     .select({ id: sports.id })

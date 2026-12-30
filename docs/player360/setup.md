@@ -115,9 +115,9 @@ Open `http://localhost:5175`. On this machine Vite accepted `localhost` and refu
 pnpm --filter @cluberp/web build
 ```
 
-The ERP can sign in and use the rugby screens, users, staff login link, squad scope, club offline hours, and the configuration screens for sports, units, option sets, parameters, templates and targets. Fixture match-squad and recorder setup is on the fixtures screen. The squad form does not set the squad sport.
+The ERP can sign in and use the rugby screens, users, staff login link, squad scope, club offline hours, and the configuration screens for sports, units, option sets, parameters, templates and targets. Fixture match-squad and recorder setup is on the fixtures screen. The squad form sets the squad sport.
 
-To set up a new sport, use those configuration screens in this order: sport, units, option sets, parameters linked to the sport, templates linked to the sport, then targets if needed. Assign the sport to the squad through the API, because the ERP squad form does not send `sportId`. Then sync the phone.
+To set up a new sport, use those configuration screens in this order: sport, units, option sets, parameters linked to the sport, templates linked to the sport, then targets if needed. Then set the Sport on the squad form and sync the phone. A cricket sport, match template, squad, player, fixture and match squad were created this way using only the ERP. `GET /v1/me/context` returned the squad with the cricket `sportId`, and `GET /v1/sync/config` returned the cricket match template with the same `sportId`.
 
 ## 5. Android
 
