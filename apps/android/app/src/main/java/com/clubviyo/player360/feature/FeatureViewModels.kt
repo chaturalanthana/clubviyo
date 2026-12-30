@@ -80,7 +80,7 @@ class DashboardViewModel @Inject constructor(
                 return@launch
             }
             val squads = gate.context?.squads.orEmpty()
-            val selected = _state.value.selectedSquadId ?: squads.firstOrNull()?.id
+            val selected = squads.keepOrFirst(_state.value.selectedSquadId)
             val dashboard = selected?.let { dashboardRepository.refresh(it) }
             _state.update {
                 it.copy(
@@ -242,7 +242,7 @@ class AttendanceViewModel @Inject constructor(
                 return@launch
             }
             val squads = gate.context?.squads.orEmpty()
-            val selected = _state.value.selectedSquadId ?: squads.firstOrNull()?.id
+            val selected = squads.keepOrFirst(_state.value.selectedSquadId)
             val statuses = attendanceRepository.statuses()
             if (selected == null) {
                 _state.update {
@@ -355,3 +355,7 @@ class AttendanceViewModel @Inject constructor(
         }
     }
 }
+
+/** A selected squad can disappear when the coach loses access to it. */
+internal fun List<SquadSummaryDto>.keepOrFirst(squadId: String?): String? =
+    squadId?.takeIf { id -> any { it.id == id } } ?: firstOrNull()?.id

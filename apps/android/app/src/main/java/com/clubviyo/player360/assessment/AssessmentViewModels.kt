@@ -11,6 +11,7 @@ import com.clubviyo.player360.core.data.sync.SyncEngine
 import com.clubviyo.player360.core.forms.FormEngine
 import com.clubviyo.player360.core.forms.FormTemplate
 import com.clubviyo.player360.core.forms.FormValue
+import com.clubviyo.player360.feature.keepOrFirst
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Instant
 import javax.inject.Inject
@@ -97,7 +98,7 @@ class RapidAssessmentViewModel @Inject constructor(
                 .filter { it.kind == "assessment" && it.status == "active" && it.versionId.isNotBlank() }
                 .mapNotNull { row -> config?.toFormTemplate(row) }
             val squads = gate.context?.squads.orEmpty()
-            val squadId = _home.value.selectedSquadId ?: squads.firstOrNull()?.id
+            val squadId = squads.keepOrFirst(_home.value.selectedSquadId)
             val templateId = _home.value.selectedTemplateId ?: templates.firstOrNull()?.templateId
             val template = templates.firstOrNull { it.templateId == templateId }
             _home.update {

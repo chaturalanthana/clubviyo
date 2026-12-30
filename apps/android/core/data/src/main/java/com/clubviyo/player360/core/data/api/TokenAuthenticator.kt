@@ -19,11 +19,10 @@ class TokenAuthenticator @Inject constructor(
         if (responseCount(response) >= 2) return null
         if (response.request.url.encodedPath.startsWith("/v1/auth/refresh")) return null
         if (response.request.url.encodedPath.startsWith("/v1/auth/login")) return null
-        val refreshed = runBlocking {
-            runCatching { authApi.get().refresh() }.getOrNull()
-        } ?: return null
+        // Only a refused refresh means the sign-in expired. A dropped connection throws and must not look like one.
+        val refreshed = runBlocking { authApi.get().refresh() }
+        if (isTemporaryServerError(refreshed.code())) throw ServerUnavailableException()
         val token = refreshed.body()?.accessToken ?: return null
-        if (!refreshed.isSuccessful) return null
         sessionStore.saveAccessToken(token)
         return response.request.newBuilder()
             .header(ApiHeaders.AUTHORIZATION, "Bearer $token")

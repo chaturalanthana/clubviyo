@@ -16,8 +16,14 @@ class SyncWorker @AssistedInject constructor(
     override suspend fun doWork(): Result {
         return when (syncEngine.syncOnce()) {
             is SyncRunResult.Success, SyncRunResult.Skipped -> Result.success()
-            SyncRunResult.Retry -> Result.retry()
-            SyncRunResult.Failed -> Result.failure()
+            // WorkManager's delay grows to hours, and new recordings would wait for it. The periodic sync carries on.
+            SyncRunResult.Retry, SyncRunResult.ServerError ->
+                if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+            SyncRunResult.SignInExpired, SyncRunResult.Failed -> Result.failure()
         }
+    }
+
+    private companion object {
+        const val MAX_RETRIES = 4
     }
 }

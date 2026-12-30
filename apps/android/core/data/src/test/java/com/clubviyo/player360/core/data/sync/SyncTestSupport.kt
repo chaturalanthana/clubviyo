@@ -41,8 +41,17 @@ internal class SyncHarness(baseUrl: HttpUrl, client: OkHttpClient, session: Sess
     init {
         if (!WorkManager.isInitialized()) WorkManager.initialize(context, Configuration.Builder().build())
         val access = FeatureAccess(provider, session, json)
-        engine = SyncEngine(retrofit.create(Player360Api::class.java), session, provider, json, MedicalCache(json), access)
-        attendance = AttendanceRepository(provider, json, SyncScheduler(context), access)
+        val scheduler = SyncScheduler(context)
+        engine = SyncEngine(
+            retrofit.create(Player360Api::class.java),
+            session,
+            provider,
+            json,
+            MedicalCache(json),
+            access,
+            scheduler,
+        )
+        attendance = AttendanceRepository(provider, json, scheduler, access)
     }
 
     /** SQLCipher has no JVM library, so the provider is handed an unencrypted in-memory database. */

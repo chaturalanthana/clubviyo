@@ -1,15 +1,21 @@
 package com.clubviyo.player360.core.data.sync
 
+import android.os.SystemClock
 import android.util.Log
+import androidx.room.withTransaction
+import com.clubviyo.player360.core.data.api.ApiErrorBody
 import com.clubviyo.player360.core.data.api.ClientTransactionDto
 import com.clubviyo.player360.core.data.api.IdListDelta
+import com.clubviyo.player360.core.data.api.MeContextResponse
 import com.clubviyo.player360.core.data.api.Player360Api
+import com.clubviyo.player360.core.data.api.ServerUnavailableException
 import com.clubviyo.player360.core.data.api.SyncConfigResponse
 import com.clubviyo.player360.core.data.api.SyncSquadResponse
 import com.clubviyo.player360.core.data.api.SyncTransactionsRequest
 import com.clubviyo.player360.core.data.api.TransactionConflictDto
 import com.clubviyo.player360.core.data.api.TransactionResultDto
 import com.clubviyo.player360.core.data.api.TransactionStatus
+import com.clubviyo.player360.core.data.api.isTemporaryServerError
 import com.clubviyo.player360.core.data.auth.SessionStore
 import com.clubviyo.player360.core.data.db.CachedAttendanceEntity
 import com.clubviyo.player360.core.data.db.CachedConfigEntity
@@ -17,6 +23,7 @@ import com.clubviyo.player360.core.data.db.CachedContextEntity
 import com.clubviyo.player360.core.data.db.CachedPlayerEntity
 import com.clubviyo.player360.core.data.db.CachedSessionEntity
 import com.clubviyo.player360.core.data.db.DatabaseProvider
+import com.clubviyo.player360.core.data.db.OutboxEntity
 import com.clubviyo.player360.core.data.db.OutboxStatus
 import com.clubviyo.player360.core.data.db.Player360Database
 import com.clubviyo.player360.core.data.db.SyncMetaEntity
@@ -38,6 +45,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import retrofit2.Response
 
 @Singleton
 class SyncEngine @Inject constructor(
@@ -47,30 +55,52 @@ class SyncEngine @Inject constructor(
     private val json: Json,
     private val medicalCache: MedicalCache,
     private val featureAccess: FeatureAccess,
+    private val syncScheduler: SyncScheduler,
 ) {
-    private val _failed = MutableStateFlow(false)
+    /** Ordered from best to worst. */
+    private enum class Outcome { OK, OFFLINE, SERVER_ERROR, FAILED, SIGN_IN_EXPIRED }
 
-    /** True after a run stopped on an unexpected error, until a later run succeeds. */
-    val failed: StateFlow<Boolean> = _failed
+    private val _problem = MutableStateFlow<SyncProblem?>(null)
+
+    @Volatile private var serverErrorsSince: Long? = null
+
+    /** What the coach needs to know about sync, until a later run succeeds. */
+    val problem: StateFlow<SyncProblem?> = _problem
 
     suspend fun syncOnce(): SyncRunResult {
         val result = try {
             run()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: IOException) {
-            SyncRunResult.Retry
         } catch (error: Exception) {
-            // Only the type is logged. Serialization messages quote the data they failed on.
-            Log.e(TAG, "Sync failed: ${error.javaClass.name}")
+            logFailure(error)
             SyncRunResult.Failed
         }
+        report(result)
+        // Runs started by a screen have no worker to repeat them.
+        if (result == SyncRunResult.Retry || result == SyncRunResult.ServerError) syncScheduler.enqueueNow()
+        return result
+    }
+
+    /** For sign-out, so the next user does not see the last one's problem. */
+    fun clearProblem() {
+        serverErrorsSince = null
+        _problem.value = null
+    }
+
+    private fun report(result: SyncRunResult) {
         when (result) {
-            is SyncRunResult.Success -> _failed.value = false
-            SyncRunResult.Failed -> _failed.value = true
+            is SyncRunResult.Success -> clearProblem()
+            SyncRunResult.Failed -> _problem.value = SyncProblem.FAILED
+            SyncRunResult.SignInExpired -> _problem.value = SyncProblem.SIGN_IN_EXPIRED
+            SyncRunResult.ServerError -> {
+                // Several screens can sync within a second, so elapsed time decides, not the number of runs.
+                val now = SystemClock.elapsedRealtime()
+                val since = serverErrorsSince ?: now.also { serverErrorsSince = it }
+                if (now - since >= SERVER_ERROR_GRACE_MS) _problem.value = SyncProblem.SERVER_ERROR
+            }
             SyncRunResult.Retry, SyncRunResult.Skipped -> Unit
         }
-        return result
     }
 
     private suspend fun run(): SyncRunResult {
@@ -80,36 +110,64 @@ class SyncEngine @Inject constructor(
         val db = databaseProvider.open(user.id, tenantId)
         db.outboxDao().resetInFlight()
 
-        val contextResponse = try {
-            api.context()
-        } catch (_: IOException) {
-            null
-        }
-        if (contextResponse?.isSuccessful == true && contextResponse.body() != null) {
-            val context = contextResponse.body()!!
-            db.contextDao().put(
-                CachedContextEntity(
-                    json = json.encodeToString(context),
-                    fetchedAtEpochMs = System.currentTimeMillis(),
-                ),
-            )
-            sessionStore.markServerCheck(System.currentTimeMillis())
-            db.syncMetaDao().put(SyncMetaEntity(KEY_POLICY_NORMAL, context.offlinePolicy.normalAccessHours.toString()))
-            db.syncMetaDao().put(SyncMetaEntity(KEY_POLICY_MEDICAL, context.offlinePolicy.medicalAccessHours.toString()))
+        val pulled = pullAll(db)
+        medicalCache.enforce(db, medicalCache.canSeeMedical(featureAccess.current()))
+        if (pulled == Outcome.SIGN_IN_EXPIRED) return SyncRunResult.SignInExpired
 
-            pullConfig(db)
-            context.squads.forEach { squad -> pullSquad(db, squad.id) }
-            val gate = featureAccess.current()
-            medicalCache.enforce(db, medicalCache.canSeeMedical(gate))
-        } else {
-            val gate = featureAccess.current()
-            medicalCache.enforce(db, medicalCache.canSeeMedical(gate))
-        }
-
+        // A failed pull does not hold back recordings.
         val pending = db.outboxDao().pending()
-        if (pending.isEmpty()) return SyncRunResult.Success(0)
+        val pushed = attempt { push(db, pending) }
+        var outcome = maxOf(pulled, pushed)
+        if (pushed == Outcome.OK && pending.isNotEmpty()) {
+            sessionStore.markServerCheck(System.currentTimeMillis())
+            outcome = maxOf(outcome, refreshPushedAttendance(db, pending))
+        }
+        return when (outcome) {
+            Outcome.OK -> SyncRunResult.Success(pending.size)
+            Outcome.OFFLINE -> SyncRunResult.Retry
+            Outcome.SERVER_ERROR -> SyncRunResult.ServerError
+            Outcome.FAILED -> SyncRunResult.Failed
+            Outcome.SIGN_IN_EXPIRED -> SyncRunResult.SignInExpired
+        }
+    }
 
-        var submitted = 0
+    private suspend fun pullAll(db: Player360Database): Outcome {
+        var squadIds = emptyList<String>()
+        val context = attempt {
+            val response = api.context()
+            response.body()?.let { squadIds = storeContext(db, it) }
+            outcomeOf(response)
+        }
+        if (context != Outcome.OK) return context
+        return pullEach(listOf<suspend () -> Outcome>({ pullConfig(db) }) + squadIds.map { id -> { pullSquad(db, id) } })
+    }
+
+    /** Runs every pull and returns the worst outcome. Stops early when the rest could not succeed either. */
+    private suspend fun pullEach(pulls: List<suspend () -> Outcome>): Outcome {
+        var worst = Outcome.OK
+        for (pull in pulls) {
+            val outcome = attempt(pull)
+            worst = maxOf(worst, outcome)
+            if (outcome == Outcome.OFFLINE || outcome == Outcome.SIGN_IN_EXPIRED) break
+        }
+        return worst
+    }
+
+    private suspend fun storeContext(db: Player360Database, context: MeContextResponse): List<String> {
+        val now = System.currentTimeMillis()
+        db.contextDao().put(CachedContextEntity(json = json.encodeToString(context), fetchedAtEpochMs = now))
+        sessionStore.markServerCheck(now)
+        db.syncMetaDao().put(SyncMetaEntity(KEY_POLICY_NORMAL, context.offlinePolicy.normalAccessHours.toString()))
+        db.syncMetaDao().put(SyncMetaEntity(KEY_POLICY_MEDICAL, context.offlinePolicy.medicalAccessHours.toString()))
+        val squadIds = context.squads.map { it.id }
+        db.syncMetaDao().keys(KEY_SQUAD_CURSOR_PREFIX)
+            .map { it.removePrefix(KEY_SQUAD_CURSOR_PREFIX) }
+            .filter { it !in squadIds }
+            .forEach { removeSquad(db, it) }
+        return squadIds
+    }
+
+    private suspend fun push(db: Player360Database, pending: List<OutboxEntity>): Outcome {
         pending.chunked(MAX_BATCH).forEach { chunk ->
             chunk.forEach { row ->
                 db.outboxDao().updateResult(row.clientTransactionId, OutboxStatus.IN_FLIGHT, null, row.serverResultJson)
@@ -127,24 +185,52 @@ class SyncEngine @Inject constructor(
             )
             val response = try {
                 api.syncTransactions(request)
-            } catch (_: IOException) {
-                chunk.forEach { row ->
-                    db.outboxDao().updateResult(row.clientTransactionId, OutboxStatus.PENDING, "Network or server error", null)
-                }
-                return SyncRunResult.Retry
+            } catch (error: IOException) {
+                keepPending(db, chunk)
+                throw error
             }
-            if (!response.isSuccessful || response.body() == null) {
-                chunk.forEach { row ->
-                    db.outboxDao().updateResult(row.clientTransactionId, OutboxStatus.PENDING, "Network or server error", null)
-                }
-                return SyncRunResult.Retry
+            val outcome = outcomeOf(response)
+            if (outcome != Outcome.OK) {
+                keepPending(db, chunk)
+                return outcome
             }
             applyResults(db, response.body()!!.results)
-            submitted += chunk.size
         }
-        sessionStore.markServerCheck(System.currentTimeMillis())
-        refreshPushedAttendance(db, pending.filter { it.type == "attendance.upsert" }.mapNotNull { it.squadId }.distinct())
-        return SyncRunResult.Success(submitted)
+        return Outcome.OK
+    }
+
+    private suspend fun keepPending(db: Player360Database, rows: List<OutboxEntity>) {
+        rows.forEach { row ->
+            db.outboxDao().updateResult(row.clientTransactionId, OutboxStatus.PENDING, "Network or server error", null)
+        }
+    }
+
+    private suspend fun attempt(step: suspend () -> Outcome): Outcome = try {
+        step()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: ServerUnavailableException) {
+        Outcome.SERVER_ERROR
+    } catch (_: IOException) {
+        Outcome.OFFLINE
+    } catch (error: Exception) {
+        logFailure(error)
+        Outcome.FAILED
+    }
+
+    private fun outcomeOf(response: Response<*>): Outcome {
+        if (response.isSuccessful && response.body() != null) return Outcome.OK
+        Log.w(TAG, "Sync request failed: HTTP ${response.code()}")
+        return when {
+            response.code() == 401 -> Outcome.SIGN_IN_EXPIRED
+            isTemporaryServerError(response.code()) -> Outcome.SERVER_ERROR
+            else -> Outcome.FAILED
+        }
+    }
+
+    /** Only the type is logged. Serialization messages quote the data they failed on. */
+    private fun logFailure(error: Exception) {
+        Log.e(TAG, "Sync failed: ${error.javaClass.name}")
     }
 
     suspend fun applyResults(
@@ -210,15 +296,15 @@ class SyncEngine @Inject constructor(
     }
 
     /** The pull at the start of the run predates the push, so cached marks would lag what was just saved. */
-    private suspend fun refreshPushedAttendance(db: Player360Database, squadIds: List<String>) {
-        try {
-            squadIds.forEach { pullSquad(db, it) }
-        } catch (_: IOException) {
-            // The marks are already saved on the server. The next run pulls them.
-        }
-    }
+    private suspend fun refreshPushedAttendance(db: Player360Database, pushed: List<OutboxEntity>): Outcome =
+        pullEach(
+            pushed.filter { it.type == "attendance.upsert" }
+                .mapNotNull { it.squadId }
+                .distinct()
+                .map { id -> { pullSquad(db, id) } },
+        )
 
-    private suspend fun pullConfig(db: Player360Database) {
+    private suspend fun pullConfig(db: Player360Database): Outcome {
         var merged = db.configCacheDao().get("config")?.json?.let {
             runCatching { json.decodeFromString<SyncConfigResponse>(it) }.getOrNull()
         }
@@ -228,8 +314,9 @@ class SyncEngine @Inject constructor(
         var since = if (missingCounts) null else db.syncMetaDao().get(KEY_CONFIG_CURSOR)
         do {
             val response = api.syncConfig(since)
-            val body = response.body() ?: return
-            if (!response.isSuccessful) return
+            val outcome = outcomeOf(response)
+            if (outcome != Outcome.OK) return outcome
+            val body = response.body()!!
             merged = mergeConfig(merged, body)
             db.configCacheDao().put(
                 CachedConfigEntity("config", json.encodeToString(merged), json.encodeToString(merged.sports.ids)),
@@ -237,22 +324,53 @@ class SyncEngine @Inject constructor(
             purgeConfigCollections(db, merged)
             db.syncMetaDao().put(SyncMetaEntity(KEY_CONFIG_CURSOR, body.serverTime))
             since = body.serverTime
-            if (!body.hasMore) break
+            if (!body.hasMore) return Outcome.OK
         } while (true)
     }
 
-    private suspend fun pullSquad(db: Player360Database, squadId: String) {
+    private suspend fun pullSquad(db: Player360Database, squadId: String): Outcome {
         val cursorKey = "$KEY_SQUAD_CURSOR_PREFIX$squadId"
         var since = db.syncMetaDao().get(cursorKey)
         do {
             val response = api.syncSquad(squadId, since)
-            val body = response.body() ?: return
-            if (!response.isSuccessful) return
+            if (isAccessRemoved(response)) {
+                removeSquad(db, squadId)
+                return Outcome.OK
+            }
+            val outcome = outcomeOf(response)
+            if (outcome != Outcome.OK) return outcome
+            val body = response.body()!!
             applySquadPull(db, squadId, body)
             db.syncMetaDao().put(SyncMetaEntity(cursorKey, body.serverTime))
             since = body.serverTime
-            if (!body.hasMore) break
+            if (!body.hasMore) return Outcome.OK
         } while (true)
+    }
+
+    /** The API's own error code is required, so a proxy or a wrong address cannot clear the cache. */
+    private fun isAccessRemoved(response: Response<*>): Boolean {
+        if (response.code() != 403 && response.code() != 404) return false
+        val code = runCatching { json.decodeFromString<ApiErrorBody>(response.errorBody()!!.string()).code }.getOrNull()
+        return code == "NOT_FOUND" || code == "FORBIDDEN"
+    }
+
+    /** Removes what was downloaded for the squad. Unsent and conflicting recordings stay, and so does the outbox. */
+    private suspend fun removeSquad(db: Player360Database, squadId: String) = db.withTransaction {
+        db.playerCacheDao().forSquad(squadId).forEach { db.performanceCacheDao().delete(it.id) }
+        db.playerCacheDao().clearSquad(squadId)
+        db.attendanceCacheDao().clearSquad(squadId)
+        db.sessionCacheDao().clearSquad(squadId)
+        db.dashboardCacheDao().delete(squadId)
+        db.configCacheDao().deleteLike("squad:$squadId:%")
+        db.localAttendanceDao().purgeSettled(squadId)
+        db.localAvailabilityDao().purgeSettled(squadId)
+        db.localInjuryDao().purgeSettledInSquad(squadId)
+        db.syncMetaDao().delete("$KEY_SQUAD_CURSOR_PREFIX$squadId")
+        db.contextDao().get()?.let { cached ->
+            val context = json.decodeFromString<MeContextResponse>(cached.json)
+            val squads = context.squads.filter { it.id != squadId }
+            db.contextDao().put(cached.copy(json = json.encodeToString(context.copy(squads = squads))))
+        }
     }
 
     private suspend fun applySquadPull(db: Player360Database, squadId: String, body: SyncSquadResponse) {
@@ -394,12 +512,21 @@ class SyncEngine @Inject constructor(
         const val KEY_POLICY_NORMAL = "offline.normalHours"
         const val KEY_POLICY_MEDICAL = "offline.medicalHours"
         const val MAX_BATCH = 100
+        const val SERVER_ERROR_GRACE_MS = 60_000L
     }
 }
 
+enum class SyncProblem { SERVER_ERROR, SIGN_IN_EXPIRED, FAILED }
+
 sealed class SyncRunResult {
     data object Skipped : SyncRunResult()
+
+    /** No connection. */
     data object Retry : SyncRunResult()
+
+    /** The server had a temporary error. */
+    data object ServerError : SyncRunResult()
+    data object SignInExpired : SyncRunResult()
     data object Failed : SyncRunResult()
     data class Success(val submitted: Int) : SyncRunResult()
 }
