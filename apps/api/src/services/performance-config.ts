@@ -48,6 +48,22 @@ function iso(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+function isUniqueViolation(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth += 1) {
+    if ('code' in current && (current as { code?: unknown }).code === '23505') return true;
+    current = 'cause' in current ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return false;
+}
+
+function rethrowDuplicateCode(error: unknown, message: string): never {
+  if (isUniqueViolation(error)) {
+    throw Errors.conflict(message, { code: 'This code is already used.' });
+  }
+  throw error;
+}
+
 async function requireSport(tx: DbTx, tenantId: string, sportId: string | null | undefined) {
   if (!sportId) return;
   const [row] = await tx
@@ -66,7 +82,8 @@ export async function listSports(ctx: TenantContext) {
 }
 
 export async function saveSport(ctx: TenantContext, input: CreateSport, id?: string) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  try {
+    return await withTenantTransaction(ctx.tenantId, async (tx) => {
     const code = input.code ?? slugCode(input.name, `sport_${Date.now()}`);
     if (id) {
       const [row] = await tx
@@ -96,7 +113,10 @@ export async function saveSport(ctx: TenantContext, input: CreateSport, id?: str
       .returning();
     await writeAudit(tx, ctx, { action: 'create', entityType: 'sports', entityId: row!.id, entityLabel: input.name });
     return row;
-  });
+    });
+  } catch (error) {
+    rethrowDuplicateCode(error, 'A sport with this code already exists.');
+  }
 }
 
 export async function deleteSport(ctx: TenantContext, id: string) {
@@ -123,7 +143,8 @@ export async function listMeasurementUnits(ctx: TenantContext) {
 }
 
 export async function saveMeasurementUnit(ctx: TenantContext, input: CreateMeasurementUnit, id?: string) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  try {
+    return await withTenantTransaction(ctx.tenantId, async (tx) => {
     const code = input.code ?? slugCode(input.name, `unit_${Date.now()}`);
     if (id) {
       const [row] = await tx
@@ -152,7 +173,10 @@ export async function saveMeasurementUnit(ctx: TenantContext, input: CreateMeasu
       })
       .returning();
     return row;
-  });
+    });
+  } catch (error) {
+    rethrowDuplicateCode(error, 'A measurement unit with this code already exists.');
+  }
 }
 
 export async function deleteMeasurementUnit(ctx: TenantContext, id: string) {
@@ -257,7 +281,8 @@ async function replaceOptionItems(
 }
 
 export async function saveOptionSet(ctx: TenantContext, input: CreateOptionSet, id?: string) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  try {
+    return await withTenantTransaction(ctx.tenantId, async (tx) => {
     const code = input.code ?? slugCode(input.name, `options_${Date.now()}`);
     if (id) {
       const [row] = await tx
@@ -284,7 +309,10 @@ export async function saveOptionSet(ctx: TenantContext, input: CreateOptionSet, 
     });
     if (input.items) await replaceOptionItems(tx, ctx.tenantId, setId, input.items);
     return loadOptionSet(tx, ctx.tenantId, setId);
-  });
+    });
+  } catch (error) {
+    rethrowDuplicateCode(error, 'An option set or item with this code already exists.');
+  }
 }
 
 export async function deleteOptionSet(ctx: TenantContext, id: string) {
@@ -305,7 +333,8 @@ export async function saveOptionItem(
   input: { code: string; label: string; sortOrder?: number; status?: string },
   id?: string,
 ) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  try {
+    return await withTenantTransaction(ctx.tenantId, async (tx) => {
     await loadOptionSet(tx, ctx.tenantId, optionSetId);
     if (id) {
       const [row] = await tx
@@ -343,7 +372,10 @@ export async function saveOptionItem(
       .set({ updatedAt: new Date() })
       .where(and(eq(optionSets.id, optionSetId), eq(optionSets.tenantId, ctx.tenantId)));
     return row;
-  });
+    });
+  } catch (error) {
+    rethrowDuplicateCode(error, 'An option item with this code already exists in this set.');
+  }
 }
 
 async function insertParameterVersion(
@@ -445,7 +477,8 @@ export async function getParameter(ctx: TenantContext, id: string) {
 }
 
 export async function createParameter(ctx: TenantContext, input: CreateParameter) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  try {
+    return await withTenantTransaction(ctx.tenantId, async (tx) => {
     await requireSport(tx, ctx.tenantId, input.sportId);
     const id = newId();
     await tx.insert(parameters).values({
@@ -459,7 +492,10 @@ export async function createParameter(ctx: TenantContext, input: CreateParameter
     await insertParameterVersion(tx, ctx.tenantId, id, 1, input.definition);
     await writeAudit(tx, ctx, { action: 'create', entityType: 'parameters', entityId: id, entityLabel: input.name });
     return loadParameter(tx, ctx.tenantId, id);
-  });
+    });
+  } catch (error) {
+    rethrowDuplicateCode(error, 'A parameter with this code already exists.');
+  }
 }
 
 export async function updateParameter(ctx: TenantContext, id: string, input: UpdateParameter) {
@@ -601,7 +637,8 @@ export async function getTemplate(ctx: TenantContext, id: string) {
 }
 
 export async function createTemplate(ctx: TenantContext, input: CreateTemplate) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  try {
+    return await withTenantTransaction(ctx.tenantId, async (tx) => {
     await requireSport(tx, ctx.tenantId, input.sportId);
     const id = newId();
     await tx.insert(templates).values({
@@ -617,7 +654,10 @@ export async function createTemplate(ctx: TenantContext, input: CreateTemplate) 
     await insertTemplateVersion(tx, ctx.tenantId, id, 1, definition);
     await writeAudit(tx, ctx, { action: 'create', entityType: 'templates', entityId: id, entityLabel: input.name });
     return loadTemplate(tx, ctx.tenantId, id);
-  });
+    });
+  } catch (error) {
+    rethrowDuplicateCode(error, 'A template with this code already exists.');
+  }
 }
 
 export async function updateTemplate(ctx: TenantContext, id: string, input: UpdateTemplate) {
