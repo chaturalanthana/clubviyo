@@ -13,7 +13,7 @@ Android calls auth, `GET /v1/me/context`, `/v1/sync/*`, the coaching dashboard, 
 | Club context | `GET /v1/me/context` | any authenticated club member | Cached in Room. Offline windows use `offlinePolicy.normalAccessHours` and `medicalAccessHours` from context, with defaults 72 and 24. After the normal window, cached screens hide data and keep unsent recordings. A clock moved backwards is treated as recordings-only. | none | Used by Android session restore and login. |
 | Config cache | `GET /v1/sync/config?since=` | any authenticated club member | Incremental pull. Phone stores `serverTime` as the next `since` and merges upserts into the cached config. | none | Includes sports, units, option sets, parameters, templates, positions, age groups and venues. |
 | Squad cache | `GET /v1/sync/squads/:id?since=` | squad in the caller's allowed set | Incremental pull. Players, training, attendance, fixtures, match squad, availability and injuries are cached. Injuries are dropped without medical access. | none | Match events and recorders are not in this pull. |
-| Outbox upload | `POST /v1/sync/transactions` | per item | Recordings stay in the outbox until applied, duplicate, rejected or conflict. Unsent rows are kept when offline windows expire. Timeouts and no-network leave rows pending. If a sync stops on an unexpected error, the app logs the error type under `Player360Sync` and shows "Sync failed. Unsent recordings are kept on this phone." until a later sync succeeds. | batch of 1–100 items | Android feature screens enqueue through the outbox. |
+| Outbox upload | `POST /v1/sync/transactions` | per item | Recordings stay in the outbox until applied, duplicate, rejected or conflict. Unsent rows are kept when offline windows expire. Timeouts and no-network leave rows pending. A failed pull does not stop the upload. See [When a sync request fails](#when-a-sync-request-fails). | batch of 1–100 items | Android feature screens enqueue through the outbox. |
 | Coach dashboard | `GET /v1/coaching/dashboard?squadId=`, then `GET /v1/fixtures` and `GET /v1/opposition-teams` | dashboard: `performance.view`; fixtures: `fixtures.view`; opposition teams: `config.view` or `players.view` or `squads.view` or `training.view` or `fixtures.view` or `performance.view` | KPIs are calculated on the server. Upcoming fixtures in the dashboard payload are `{ id, kickoffAt, homeAway, status }` and omit the opponent. After a successful dashboard refresh, the phone loads fixtures and opposition teams and fills `opponentId` and `opponentName` for that squad. If either lookup fails, or the fixture has no opponent, the name stays empty. Cached dashboard data follows the offline window. | none | Android dashboard exists. Available count uses the latest availability code `available`. Injured count uses injury status `open`. Attendance rate counts statuses whose `countsTowardAttendance` is true. |
 | Player registry | `GET /v1/players`, `GET /v1/players/:id`, `GET /v1/players/:id/photo`, squad pull players | `players.view` | Squad pull returns player rows without photo bytes. Photos load from the photo endpoint when online and cached access is allowed. | none | Android registry exists. |
 | Player 360 profile | `GET /v1/players/:id/performance`, `GET /v1/assessments/:id` | `performance.view` | Profile reads cached player data and performance when the window allows. Injuries in this payload are empty without `medical.view`. | `evaluation.submit` for a coach evaluation | Android profile exists, including evaluation submit. |
@@ -47,6 +47,21 @@ Do this in the ERP configuration screens, then sync the phone.
 7. Create or edit the squad on Squads and set its Sport. Without a sport, Match Day uses the first active match template, which may be another sport's.
 8. Create a fixture and, if needed, a match squad and recorders.
 9. Sync the phone. Match Day tiles come from the synced match template.
+
+## When a sync request fails
+
+A sync only counts as successful when the context, config and squad pulls, the upload, and the squad pull after an attendance upload all succeed. Unsent recordings stay in the outbox in every case below.
+
+| Case | What the phone does | What the coach sees |
+| --- | --- | --- |
+| No connection, or a dropped one | Retries when there is a network. | Nothing. |
+| Temporary server error: `408`, `429` or `5xx` | Runs the other pulls and the upload, then retries after 30 seconds with growing delays. After four retries, the 15-minute sync carries on. | Nothing at first. If runs still fail a minute after the first failure: "The club server keeps failing. The app will keep trying." |
+| `401`, and the refresh is refused too | Stops the sync. | "Your sign-in has expired. Sign in again to sync." with a "Sign in again" button. The coach is not signed out automatically, so recording can continue. |
+| `401`, and the refresh gets no answer or a temporary error | Treated as no connection or a temporary server error. | As above for that case. |
+| `403` or `404` from the API on a squad pull, or a squad missing from the context | Removes the squad and its cached players, profiles, sessions, attendance, fixtures, availability, injuries and dashboard. Conflicts and unsent recordings are kept. The server decides on unsent recordings, and refused ones are kept as `rejected`. | The squad is no longer listed. No failure is shown. |
+| Any other refusal, such as `403` on the config pull, or an unreadable reply | Runs the other pulls and the upload. The next sync tries again. | "Sync failed." |
+
+Every message also says "Unsent recordings are kept on this phone." It clears after a sync succeeds or the coach signs out. Failures are logged under `Player360Sync` with only the HTTP status or error type.
 
 ## Sync transaction permissions
 
