@@ -860,7 +860,14 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
     return listResponse({
-      items: sliced.items.map((row) => redactPlayerMedical(ctx, { ...row, createdAt: row.createdAt.toISOString() })),
+      items: sliced.items.map((row) => {
+        const { photoData, documents: _documents, ...rest } = row;
+        return redactPlayerMedical(ctx, {
+          ...rest,
+          hasPhoto: Boolean(photoData),
+          createdAt: row.createdAt.toISOString(),
+        });
+      }),
       limit: query.limit,
       offset: query.offset,
       sort: query.sort,
@@ -921,6 +928,7 @@ export async function savePlayer(ctx: TenantContext, input: Record<string, unkno
       dateOfBirth: (input.dateOfBirth as string) || null,
       positionId: (input.positionId as string) || null,
       squadId,
+      jerseyNumber: (input.jerseyNumber as string) || null,
       heightCm: input.heightCm ? Number(input.heightCm) : null,
       weightKg: input.weightKg ? String(input.weightKg) : null,
       medicalNotes: medicalWritable ? (input.medicalNotes as string) || null : null,
@@ -956,6 +964,7 @@ export async function savePlayer(ctx: TenantContext, input: Record<string, unkno
         payload.guardianEmail = existing.guardianEmail;
         payload.familyMembers = existing.familyMembers;
       }
+      if (input.jerseyNumber === undefined) payload.jerseyNumber = existing.jerseyNumber;
       const [row] = await tx
         .update(players)
         .set(payload)
@@ -1102,11 +1111,19 @@ export async function saveSquad(ctx: TenantContext, input: Record<string, unknow
       name: String(input.name ?? ''),
       ageGroupId: (input.ageGroupId as string) || null,
       seasonId: (input.seasonId as string) || null,
+      sportId: (input.sportId as string) || null,
       status: (input.status as string) || 'active',
       updatedAt: new Date(),
     };
     if (id) {
       assertSquadAccess(ctx, id, 'Squad not found.');
+      const [existing] = await tx
+        .select()
+        .from(squads)
+        .where(and(eq(squads.id, id), eq(squads.tenantId, ctx.tenantId)))
+        .limit(1);
+      if (!existing) throw Errors.notFound();
+      if (input.sportId === undefined) payload.sportId = existing.sportId;
       const [row] = await tx
         .update(squads)
         .set(payload)
@@ -1269,11 +1286,13 @@ export async function saveFixture(ctx: TenantContext, input: Record<string, unkn
       venueId: (input.venueId as string) || null,
       homeAway: (input.homeAway as string) || 'home',
       kickoffAt: new Date(String(input.kickoffAt)),
+      period: (input.period as string) || null,
       status: (input.status as string) || 'scheduled',
       updatedAt: new Date(),
     };
     if (id) {
-      await requireClubFixture(tx, ctx, id);
+      const existing = await requireClubFixture(tx, ctx, id);
+      if (input.period === undefined) payload.period = existing.period;
       const [row] = await tx
         .update(fixtures)
         .set(payload)

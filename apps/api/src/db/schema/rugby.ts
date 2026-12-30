@@ -33,6 +33,7 @@ export const squads = pgTable(
     name: text('name').notNull(),
     ageGroupId: uuid('age_group_id').references(() => ageGroups.id),
     seasonId: uuid('season_id').references(() => seasons.id),
+    sportId: uuid('sport_id'),
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -53,6 +54,7 @@ export const players = pgTable(
     dateOfBirth: date('date_of_birth'),
     positionId: uuid('position_id').references(() => playerPositions.id),
     squadId: uuid('squad_id').references(() => squads.id),
+    jerseyNumber: text('jersey_number'),
     heightCm: integer('height_cm'),
     weightKg: numeric('weight_kg', { precision: 6, scale: 2 }),
     medicalNotes: text('medical_notes'),
@@ -131,6 +133,7 @@ export const fixtures = pgTable(
     venueId: uuid('venue_id').references(() => venues.id),
     homeAway: text('home_away').notNull().default('home'),
     kickoffAt: timestamp('kickoff_at', { withTimezone: true }).notNull(),
+    period: text('period'),
     status: text('status').notNull().default('scheduled'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -164,6 +167,7 @@ export const matchSquad = pgTable(
     playerId: uuid('player_id')
       .notNull()
       .references(() => players.id),
+    jerseyNumber: text('jersey_number'),
   },
   (table) => [primaryKey({ columns: [table.fixtureId, table.playerId] })],
 );
@@ -219,6 +223,9 @@ export const trainingAttendance = pgTable(
       .notNull()
       .references(() => players.id),
     status: text('status').notNull().default('present'),
+    remarks: text('remarks'),
+    recordedBy: uuid('recorded_by'),
+    recordedAt: timestamp('recorded_at', { withTimezone: true }),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.playerId] })],
 );

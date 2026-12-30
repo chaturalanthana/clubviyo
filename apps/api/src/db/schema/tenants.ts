@@ -25,6 +25,8 @@ export const tenantSettings = pgTable('tenant_settings', {
   country: text('country'),
   logoData: text('logo_data'),
   sportMode: text('sport_mode').notNull().default('rugby'),
+  offlineNormalHours: integer('offline_normal_hours').notNull().default(72),
+  offlineMedicalHours: integer('offline_medical_hours').notNull().default(24),
   smsSenderId: text('sms_sender_id'),
   emailFrom: text('email_from'),
   smsApiUrl: text('sms_api_url'),

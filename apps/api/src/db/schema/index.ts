@@ -8,6 +8,7 @@ export * from './rbac.js';
 export * from './audit.js';
 export * from './master-data.js';
 export * from './rugby.js';
+export * from './performance.js';
 export * from './members.js';
 export * from './finance.js';
 export * from './notifications.js';

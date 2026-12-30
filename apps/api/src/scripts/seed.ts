@@ -11,6 +11,7 @@ import { players, squads } from '../db/schema/rugby.js';
 import { newId, normalizeEmail } from '../lib/ids.js';
 import { provisionTenant } from '../services/provision.js';
 import { withTransaction } from '../db/tenant-tx.js';
+import { seedPerformanceExamples } from './seed-performance.js';
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error('DATABASE_URL is required');
@@ -68,10 +69,12 @@ if (!existingTenant) {
       firstName: 'Nimal',
       lastName: 'Perera',
       squadId,
+      jerseyNumber: '10',
       searchText: 'nimal perera',
       guardianName: 'Sunil Perera',
       guardianPhone: '0770000001',
     });
+    await seedPerformanceExamples(tx, tenantId);
     await tx.insert(members).values({
       id: newId(),
       tenantId,
@@ -83,6 +86,10 @@ if (!existingTenant) {
       searchText: 'asha fernando asha@example.com',
       joinedOn: '2026-01-15',
     });
+  });
+} else {
+  await withTransaction(async (tx) => {
+    await seedPerformanceExamples(tx, existingTenant.id);
   });
 }
 

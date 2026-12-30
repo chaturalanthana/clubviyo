@@ -24,7 +24,26 @@ function namedRegistry(tableName: string) {
 }
 
 export const ageGroups = namedRegistry('age_groups');
-export const playerPositions = namedRegistry('player_positions');
+export const playerPositions = pgTable(
+  'player_positions',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    code: text('code').notNull(),
+    name: text('name').notNull(),
+    sportId: uuid('sport_id'),
+    status: text('status').notNull().default('active'),
+    searchText: text('search_text').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('player_positions_tenant_code_unique').on(table.tenantId, table.code),
+    index('player_positions_tenant_search_idx').on(table.tenantId, table.searchText),
+  ],
+);
 export const competitions = namedRegistry('competitions');
 export const venues = namedRegistry('venues');
 export const oppositionTeams = namedRegistry('opposition_teams');
