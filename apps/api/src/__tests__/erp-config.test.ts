@@ -140,6 +140,72 @@ describe('erp config api', () => {
     expect(String(detail.json?.photoData ?? '')).toContain('data:image/png');
     expect(detail.json?.documents).toEqual(documents);
   });
+
+  it('returns a conflict field message when a configuration code is already used', async () => {
+    const sport = await api(club.adminToken, club.tenantId, 'POST', '/v1/sports', { name: 'Cricket', code: 'cricket' });
+    expect(sport.status).toBe(201);
+    const unit = await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', {
+      name: 'Runs',
+      code: 'runs',
+      symbol: 'r',
+    });
+    expect(unit.status).toBe(201);
+    const optionSet = await api(club.adminToken, club.tenantId, 'POST', '/v1/option-sets', {
+      name: 'Dismissals',
+      code: 'dismissal',
+    });
+    expect(optionSet.status).toBe(201);
+    const optionSetId = String(optionSet.json?.id);
+    const item = await api(club.adminToken, club.tenantId, 'POST', `/v1/option-sets/${optionSetId}/items`, {
+      code: 'lbw',
+      label: 'LBW',
+    });
+    expect(item.status).toBe(201);
+    const parameter = await api(club.adminToken, club.tenantId, 'POST', '/v1/parameters', {
+      name: 'Runs scored',
+      code: 'runs_scored',
+      definition: { valueType: 'integer' },
+    });
+    expect(parameter.status).toBe(201);
+    const template = await api(club.adminToken, club.tenantId, 'POST', '/v1/templates', {
+      name: 'Batting',
+      code: 'cricket_batting',
+      kind: 'assessment',
+      definition: { parameters: [{ parameterId: String(parameter.json?.id) }] },
+    });
+    expect(template.status).toBe(201);
+
+    const duplicates = [
+      await api(club.adminToken, club.tenantId, 'POST', '/v1/sports', { name: 'Cricket again', code: 'cricket' }),
+      await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', {
+        name: 'Runs again',
+        code: 'runs',
+        symbol: 'r',
+      }),
+      await api(club.adminToken, club.tenantId, 'POST', '/v1/option-sets', { name: 'Dismissals again', code: 'dismissal' }),
+      await api(club.adminToken, club.tenantId, 'POST', `/v1/option-sets/${optionSetId}/items`, {
+        code: 'lbw',
+        label: 'LBW again',
+      }),
+      await api(club.adminToken, club.tenantId, 'POST', '/v1/parameters', {
+        name: 'Runs scored again',
+        code: 'runs_scored',
+        definition: { valueType: 'integer' },
+      }),
+      await api(club.adminToken, club.tenantId, 'POST', '/v1/templates', {
+        name: 'Batting again',
+        code: 'cricket_batting',
+        kind: 'assessment',
+        definition: { parameters: [{ parameterId: String(parameter.json?.id) }] },
+      }),
+    ];
+
+    for (const duplicate of duplicates) {
+      expect(duplicate.status).toBe(409);
+      expect(duplicate.json?.code).toBe('CONFLICT');
+      expect(duplicate.json?.fields).toEqual({ code: 'This code is already used.' });
+    }
+  });
 });
 
 async function seedClub(): Promise<ClubFixture> {

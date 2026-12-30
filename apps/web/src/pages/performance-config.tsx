@@ -105,6 +105,11 @@ function saveError(error: unknown, fallback: string) {
   else feedback.error(fallback);
 }
 
+function codeFieldMessage(error: unknown): string | undefined {
+  if (error instanceof ApiClientError) return error.body.fields?.code;
+  return undefined;
+}
+
 export function SportsPage() {
   return (
     <SimpleNamedConfigPage
@@ -124,6 +129,7 @@ export function MeasurementUnitsPage() {
   const [edit, setEdit] = useState<UnitItem | null>(null);
   const [remove, setRemove] = useState<UnitItem | null>(null);
   const [form, setForm] = useState({ name: '', code: '', symbol: '', status: 'active' });
+  const [codeError, setCodeError] = useState<string>();
   const { offset, setOffset, limit, setLimit } = useListPaging();
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -155,9 +161,13 @@ export function MeasurementUnitsPage() {
       feedback.success(edit ? 'Unit updated.' : 'Unit created.');
       setOpen(false);
       setEdit(null);
+      setCodeError(undefined);
       void queryClient.invalidateQueries({ queryKey: ['measurement-units'] });
     },
-    onError: (error) => saveError(error, 'Could not save unit.'),
+    onError: (error) => {
+      setCodeError(codeFieldMessage(error));
+      saveError(error, 'Could not save unit.');
+    },
   });
   const destroy = useMutation({
     mutationFn: (id: string) => api(`/v1/measurement-units/${id}`, { method: 'DELETE' }),
@@ -190,6 +200,7 @@ export function MeasurementUnitsPage() {
               onClick={() => {
                 setEdit(null);
                 setForm({ name: '', code: '', symbol: '', status: 'active' });
+                setCodeError(undefined);
                 setOpen(true);
               }}
             >
@@ -217,6 +228,7 @@ export function MeasurementUnitsPage() {
                     onClick={() => {
                       setEdit(row);
                       setForm({ name: row.name, code: row.code, symbol: row.symbol, status: row.status });
+                      setCodeError(undefined);
                       setOpen(true);
                     }}
                   />
@@ -238,8 +250,15 @@ export function MeasurementUnitsPage() {
           <FormField label="Name" htmlFor="unit-name" required>
             <TextInput id="unit-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
-          <FormField label="Code" htmlFor="unit-code">
-            <TextInput id="unit-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <FormField label="Code" htmlFor="unit-code" error={codeError}>
+            <TextInput
+              id="unit-code"
+              value={form.code}
+              onChange={(e) => {
+                setCodeError(undefined);
+                setForm({ ...form, code: e.target.value });
+              }}
+            />
           </FormField>
           <FormField label="Symbol" htmlFor="unit-symbol" required>
             <TextInput id="unit-symbol" value={form.symbol} onChange={(e) => setForm({ ...form, symbol: e.target.value })} />
@@ -287,6 +306,7 @@ function SimpleNamedConfigPage({
   const [edit, setEdit] = useState<NamedItem | null>(null);
   const [remove, setRemove] = useState<NamedItem | null>(null);
   const [form, setForm] = useState({ name: '', code: '', status: 'active' });
+  const [codeError, setCodeError] = useState<string>();
   const { offset, setOffset, limit, setLimit } = useListPaging();
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -317,9 +337,13 @@ function SimpleNamedConfigPage({
       feedback.success(edit ? `${title.slice(0, -1)} updated.` : `${title.slice(0, -1)} created.`);
       setOpen(false);
       setEdit(null);
+      setCodeError(undefined);
       void queryClient.invalidateQueries({ queryKey: [queryKey] });
     },
-    onError: (error) => saveError(error, `Could not save ${title.toLowerCase()}.`),
+    onError: (error) => {
+      setCodeError(codeFieldMessage(error));
+      saveError(error, `Could not save ${title.toLowerCase()}.`);
+    },
   });
   const destroy = useMutation({
     mutationFn: (id: string) => api(`${path}/${id}`, { method: 'DELETE' }),
@@ -352,6 +376,7 @@ function SimpleNamedConfigPage({
               onClick={() => {
                 setEdit(null);
                 setForm({ name: '', code: '', status: 'active' });
+                setCodeError(undefined);
                 setOpen(true);
               }}
             >
@@ -378,6 +403,7 @@ function SimpleNamedConfigPage({
                     onClick={() => {
                       setEdit(row);
                       setForm({ name: row.name, code: row.code, status: row.status });
+                      setCodeError(undefined);
                       setOpen(true);
                     }}
                   />
@@ -399,8 +425,15 @@ function SimpleNamedConfigPage({
           <FormField label="Name" htmlFor="named-name" required>
             <TextInput id="named-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
-          <FormField label="Code" htmlFor="named-code">
-            <TextInput id="named-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <FormField label="Code" htmlFor="named-code" error={codeError}>
+            <TextInput
+              id="named-code"
+              value={form.code}
+              onChange={(e) => {
+                setCodeError(undefined);
+                setForm({ ...form, code: e.target.value });
+              }}
+            />
           </FormField>
           {edit ? (
             <FormField label="Status" htmlFor="named-status">
@@ -434,6 +467,7 @@ export function OptionSetsPage() {
   const [applied, setApplied] = useState('');
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({ name: '', code: '' });
+  const [codeError, setCodeError] = useState<string>();
   const { offset, setOffset, limit, setLimit } = useListPaging();
   const queryClient = useQueryClient();
   const query = useQuery({
@@ -459,10 +493,14 @@ export function OptionSetsPage() {
     onSuccess: (created) => {
       feedback.success('Option set created.');
       setOpen(false);
+      setCodeError(undefined);
       void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
       navigate(`/config/option-sets/${created.id}`);
     },
-    onError: (error) => saveError(error, 'Could not create option set.'),
+    onError: (error) => {
+      setCodeError(codeFieldMessage(error));
+      saveError(error, 'Could not create option set.');
+    },
   });
 
   return (
@@ -481,7 +519,19 @@ export function OptionSetsPage() {
           setApplied('');
           setOffset(0);
         }}
-        actions={access.canCreate ? <Button onClick={() => setOpen(true)}>New</Button> : null}
+        actions={
+          access.canCreate ? (
+            <Button
+              onClick={() => {
+                setForm({ name: '', code: '' });
+                setCodeError(undefined);
+                setOpen(true);
+              }}
+            >
+              New
+            </Button>
+          ) : null
+        }
       />
       <DataTable
         data={data}
@@ -515,8 +565,15 @@ export function OptionSetsPage() {
           <FormField label="Name" htmlFor="os-name" required>
             <TextInput id="os-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
-          <FormField label="Code" htmlFor="os-code">
-            <TextInput id="os-code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <FormField label="Code" htmlFor="os-code" error={codeError}>
+            <TextInput
+              id="os-code"
+              value={form.code}
+              onChange={(e) => {
+                setCodeError(undefined);
+                setForm({ ...form, code: e.target.value });
+              }}
+            />
           </FormField>
           <Button type="submit" disabled={create.isPending}>
             Create
@@ -539,6 +596,7 @@ export function OptionSetDetailPage() {
   const [name, setName] = useState('');
   const [status, setStatus] = useState('active');
   const [itemForm, setItemForm] = useState({ code: '', label: '' });
+  const [itemCodeError, setItemCodeError] = useState<string>();
   const [editItem, setEditItem] = useState<OptionItem | null>(null);
 
   useEffect(() => {
@@ -575,10 +633,14 @@ export function OptionSetDetailPage() {
       feedback.success(editItem ? 'Item updated.' : 'Item added.');
       setEditItem(null);
       setItemForm({ code: '', label: '' });
+      setItemCodeError(undefined);
       void queryClient.invalidateQueries({ queryKey: ['option-set', id] });
       void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
     },
-    onError: (error) => saveError(error, 'Could not save item.'),
+    onError: (error) => {
+      setItemCodeError(codeFieldMessage(error));
+      saveError(error, 'Could not save item.');
+    },
   });
   const toggleItem = useMutation({
     mutationFn: (item: OptionItem) =>
@@ -642,6 +704,7 @@ export function OptionSetDetailPage() {
                           onClick={() => {
                             setEditItem(item);
                             setItemForm({ code: item.code, label: item.label });
+                            setItemCodeError(undefined);
                           }}
                         />
                         <Button type="button" variant="secondary" onClick={() => toggleItem.mutate(item)}>
@@ -668,11 +731,17 @@ export function OptionSetDetailPage() {
               value={itemForm.label}
               onChange={(e) => setItemForm({ ...itemForm, label: e.target.value })}
             />
-            <TextInput
-              placeholder="Code"
-              value={itemForm.code}
-              onChange={(e) => setItemForm({ ...itemForm, code: e.target.value })}
-            />
+            <FormField label="Code" htmlFor="item-code" error={itemCodeError}>
+              <TextInput
+                id="item-code"
+                placeholder="Code"
+                value={itemForm.code}
+                onChange={(e) => {
+                  setItemCodeError(undefined);
+                  setItemForm({ ...itemForm, code: e.target.value });
+                }}
+              />
+            </FormField>
             <Button type="submit" disabled={saveItem.isPending || !itemForm.label.trim()}>
               {editItem ? 'Update item' : 'Add item'}
             </Button>
@@ -778,6 +847,7 @@ export function ParameterFormPage() {
     higherIsBetter: true,
   });
   const [hydrated, setHydrated] = useState(false);
+  const [codeError, setCodeError] = useState<string>();
 
   useEffect(() => {
     const row = detail.data;
@@ -852,7 +922,10 @@ export function ParameterFormPage() {
       void queryClient.invalidateQueries({ queryKey: ['parameters'] });
       navigate('/config/parameters');
     },
-    onError: (error) => saveError(error, 'Could not save parameter.'),
+    onError: (error) => {
+      setCodeError(codeFieldMessage(error));
+      saveError(error, 'Could not save parameter.');
+    },
   });
 
   return (
@@ -881,8 +954,16 @@ export function ParameterFormPage() {
           <FormField label="Name" htmlFor="p-name" required>
             <TextInput id="p-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
-          <FormField label="Code" htmlFor="p-code">
-            <TextInput id="p-code" value={form.code} disabled={!isNew} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <FormField label="Code" htmlFor="p-code" error={codeError}>
+            <TextInput
+              id="p-code"
+              value={form.code}
+              disabled={!isNew}
+              onChange={(e) => {
+                setCodeError(undefined);
+                setForm({ ...form, code: e.target.value });
+              }}
+            />
           </FormField>
           <FormField label="Sport" htmlFor="p-sport">
             <SelectInput id="p-sport" value={form.sportId} onChange={(e) => setForm({ ...form, sportId: e.target.value })}>
@@ -1057,6 +1138,7 @@ export function TemplateBuilderPage() {
   });
   const [form, setForm] = useState({ name: '', code: '', kind: 'assessment' as TemplateKind, sportId: '', status: 'active' });
   const [selected, setSelected] = useState<Array<{ parameterId: string; required: boolean }>>([]);
+  const [codeError, setCodeError] = useState<string>();
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -1123,7 +1205,10 @@ export function TemplateBuilderPage() {
       void queryClient.invalidateQueries({ queryKey: ['templates'] });
       navigate('/config/templates');
     },
-    onError: (error) => saveError(error, 'Could not save template.'),
+    onError: (error) => {
+      setCodeError(codeFieldMessage(error));
+      saveError(error, 'Could not save template.');
+    },
   });
 
   const toggleParameter = (parameterId: string) => {
@@ -1160,8 +1245,16 @@ export function TemplateBuilderPage() {
           <FormField label="Name" htmlFor="t-name" required>
             <TextInput id="t-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
           </FormField>
-          <FormField label="Code" htmlFor="t-code">
-            <TextInput id="t-code" value={form.code} disabled={!isNew} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          <FormField label="Code" htmlFor="t-code" error={codeError}>
+            <TextInput
+              id="t-code"
+              value={form.code}
+              disabled={!isNew}
+              onChange={(e) => {
+                setCodeError(undefined);
+                setForm({ ...form, code: e.target.value });
+              }}
+            />
           </FormField>
           <FormField label="Kind" htmlFor="t-kind">
             <SelectInput
