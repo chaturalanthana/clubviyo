@@ -52,7 +52,8 @@ export const Errors = {
     new AppError({ code: ErrorCode.VALIDATION_FAILED, message, status: 400, fields }),
   notFound: (message = 'Resource not found.') =>
     new AppError({ code: ErrorCode.NOT_FOUND, message, status: 404 }),
-  conflict: (message: string) => new AppError({ code: ErrorCode.CONFLICT, message, status: 409 }),
+  conflict: (message: string, fields?: Record<string, string>) =>
+    new AppError({ code: ErrorCode.CONFLICT, message, status: 409, fields }),
   invalidState: (message: string) =>
     new AppError({ code: ErrorCode.INVALID_STATE_TRANSITION, message, status: 409 }),
   emailNotVerified: (message = 'Verify your email before signing in.') =>
