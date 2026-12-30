@@ -320,6 +320,10 @@ export async function saveOptionItem(
         .where(and(eq(optionItems.id, id), eq(optionItems.tenantId, ctx.tenantId), eq(optionItems.optionSetId, optionSetId)))
         .returning();
       if (!row) throw Errors.notFound('Option item not found.');
+      await tx
+        .update(optionSets)
+        .set({ updatedAt: new Date() })
+        .where(and(eq(optionSets.id, optionSetId), eq(optionSets.tenantId, ctx.tenantId)));
       return row;
     }
     const [row] = await tx
@@ -334,6 +338,10 @@ export async function saveOptionItem(
         status: input.status ?? 'active',
       })
       .returning();
+    await tx
+      .update(optionSets)
+      .set({ updatedAt: new Date() })
+      .where(and(eq(optionSets.id, optionSetId), eq(optionSets.tenantId, ctx.tenantId)));
     return row;
   });
 }

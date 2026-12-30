@@ -168,6 +168,7 @@ export const matchSquad = pgTable(
       .notNull()
       .references(() => players.id),
     jerseyNumber: text('jersey_number'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.fixtureId, table.playerId] })],
 );
@@ -213,6 +214,7 @@ export const trainingSessions = pgTable(
 export const trainingAttendance = pgTable(
   'training_attendance',
   {
+    id: uuid('id').notNull().defaultRandom(),
     tenantId: uuid('tenant_id')
       .notNull()
       .references(() => tenants.id),
@@ -226,6 +228,7 @@ export const trainingAttendance = pgTable(
     remarks: text('remarks'),
     recordedBy: uuid('recorded_by'),
     recordedAt: timestamp('recorded_at', { withTimezone: true }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [primaryKey({ columns: [table.sessionId, table.playerId] })],
 );

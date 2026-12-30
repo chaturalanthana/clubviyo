@@ -372,7 +372,15 @@ export async function getPlayerPhoto(ctx: TenantContext, idOrCode: string) {
 }
 
 export async function submitAssessment(ctx: TenantContext, input: SubmitAssessment) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  return withTenantTransaction(ctx.tenantId, (tx) => submitAssessmentInTx(tx, ctx, input));
+}
+
+export async function submitAssessmentInTx(
+  tx: DbTx,
+  ctx: TenantContext,
+  input: SubmitAssessment,
+  expectedKind?: 'assessment' | 'evaluation',
+) {
     const player = await requirePlayer(tx, ctx, input.playerId);
     const [version] = await tx
       .select()
@@ -386,6 +394,11 @@ export async function submitAssessment(ctx: TenantContext, input: SubmitAssessme
       .where(and(eq(templates.id, version.templateId), eq(templates.tenantId, ctx.tenantId)))
       .limit(1);
     if (!template) throw Errors.notFound('Template not found.');
+    if (expectedKind && template.kind !== expectedKind) {
+      throw Errors.validation('Template kind does not match this operation.', {
+        templateVersionId: `Expected a ${expectedKind} template.`,
+      });
+    }
     const definition = version.definition;
     const assessmentId = input.id ?? newId();
     if (input.id) {
@@ -462,7 +475,6 @@ export async function submitAssessment(ctx: TenantContext, input: SubmitAssessme
     });
     if (valueRows.length) await tx.insert(assessmentValues).values(valueRows);
     return getAssessmentInTx(tx, ctx, assessmentId);
-  });
 }
 
 async function getAssessmentInTx(tx: DbTx, ctx: TenantContext, id: string) {
@@ -512,7 +524,15 @@ export async function listMatchEvents(ctx: TenantContext, fixtureId: string) {
 }
 
 export async function submitMatchEvent(ctx: TenantContext, fixtureId: string, input: SubmitMatchEvent) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  return withTenantTransaction(ctx.tenantId, (tx) => submitMatchEventInTx(tx, ctx, fixtureId, input));
+}
+
+export async function submitMatchEventInTx(
+  tx: DbTx,
+  ctx: TenantContext,
+  fixtureId: string,
+  input: SubmitMatchEvent,
+) {
     const fixture = await requireFixture(tx, ctx, fixtureId);
     await requireRecorder(tx, ctx, fixtureId);
     const player = await requirePlayer(tx, ctx, input.playerId);
@@ -574,11 +594,18 @@ export async function submitMatchEvent(ctx: TenantContext, fixtureId: string, in
       })
       .returning();
     return row;
-  });
 }
 
 export async function reverseMatchEvent(ctx: TenantContext, eventId: string, input: { id?: string; recordedAt?: string }) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  return withTenantTransaction(ctx.tenantId, (tx) => reverseMatchEventInTx(tx, ctx, eventId, input));
+}
+
+export async function reverseMatchEventInTx(
+  tx: DbTx,
+  ctx: TenantContext,
+  eventId: string,
+  input: { id?: string; recordedAt?: string },
+) {
     const [original] = await tx
       .select()
       .from(matchPerformanceEvents)
@@ -621,16 +648,62 @@ export async function reverseMatchEvent(ctx: TenantContext, eventId: string, inp
       })
       .returning();
     return row;
-  });
 }
 
 export async function upsertAvailability(
   ctx: TenantContext,
   playerId: string,
-  input: { id?: string; status: string; effectiveOn: string; notes?: string | null },
+  input: { id?: string; status: string; effectiveOn: string; notes?: string | null; expectedUpdatedAt?: string | null },
 ) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  return withTenantTransaction(ctx.tenantId, (tx) => upsertAvailabilityInTx(tx, ctx, playerId, input));
+}
+
+export async function upsertAvailabilityInTx(
+  tx: DbTx,
+  ctx: TenantContext,
+  playerId: string,
+  input: { id?: string; status: string; effectiveOn: string; notes?: string | null; expectedUpdatedAt?: string | null },
+) {
     const player = await requirePlayer(tx, ctx, playerId);
+    if (input.id) {
+      const [existing] = await tx
+        .select()
+        .from(playerAvailability)
+        .where(and(eq(playerAvailability.id, input.id), eq(playerAvailability.tenantId, ctx.tenantId)))
+        .limit(1);
+      if (existing) {
+        if (existing.playerId !== player.id) throw Errors.notFound('Availability not found.');
+        if (
+          input.expectedUpdatedAt &&
+          existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()
+        ) {
+          throw Errors.conflict('Availability was updated by another coach.');
+        }
+        const [row] = await tx
+          .update(playerAvailability)
+          .set({
+            status: input.status,
+            effectiveOn: input.effectiveOn,
+            notes: input.notes ?? null,
+            recordedBy: ctx.userId,
+            recordedAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .where(and(eq(playerAvailability.id, existing.id), eq(playerAvailability.tenantId, ctx.tenantId)))
+          .returning();
+        return row;
+      }
+    } else if (input.expectedUpdatedAt) {
+      const [latest] = await tx
+        .select()
+        .from(playerAvailability)
+        .where(and(eq(playerAvailability.playerId, player.id), eq(playerAvailability.tenantId, ctx.tenantId)))
+        .orderBy(desc(playerAvailability.effectiveOn), desc(playerAvailability.recordedAt))
+        .limit(1);
+      if (latest && latest.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()) {
+        throw Errors.conflict('Availability was updated by another coach.');
+      }
+    }
     const id = input.id ?? newId();
     const [row] = await tx
       .insert(playerAvailability)
@@ -645,7 +718,6 @@ export async function upsertAvailability(
       })
       .returning();
     return row;
-  });
 }
 
 export async function addInjuryUpdate(
@@ -654,7 +726,16 @@ export async function addInjuryUpdate(
   input: { id?: string; status?: 'open' | 'cleared'; notes?: string | null; recordedAt?: string },
 ) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  return withTenantTransaction(ctx.tenantId, (tx) => addInjuryUpdateInTx(tx, ctx, injuryId, input));
+}
+
+export async function addInjuryUpdateInTx(
+  tx: DbTx,
+  ctx: TenantContext,
+  injuryId: string,
+  input: { id?: string; status?: 'open' | 'cleared'; notes?: string | null; recordedAt?: string },
+) {
+  if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
     const [injury] = await tx
       .select()
       .from(injuries)
@@ -682,5 +763,4 @@ export async function addInjuryUpdate(
       })
       .returning();
     return row;
-  });
 }
