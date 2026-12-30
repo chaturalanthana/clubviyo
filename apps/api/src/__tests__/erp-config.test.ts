@@ -1,0 +1,202 @@
+import { createServer, type Server } from 'node:http';
+import argon2 from 'argon2';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startEmbeddedPostgres, type EmbeddedHandle } from '@cluberp/database-infra';
+import { TENANT_HEADER } from '@cluberp/shared';
+
+type ClubFixture = {
+  tenantId: string;
+  adminToken: string;
+  adminUserId: string;
+  editorUserId: string;
+  playerId: string;
+  squadId: string;
+};
+
+let embedded: EmbeddedHandle;
+let server: Server;
+let baseUrl: string;
+let passwordHash: string;
+let club: ClubFixture;
+let editorToken: string;
+
+async function api(
+  token: string,
+  tenantId: string,
+  method: string,
+  pathname: string,
+  body?: unknown,
+): Promise<{ status: number; json: Record<string, unknown> | null }> {
+  const response = await fetch(`${baseUrl}${pathname}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      [TENANT_HEADER]: tenantId,
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  return { status: response.status, json: text ? JSON.parse(text) : null };
+}
+
+async function login(email: string, password: string): Promise<string> {
+  const response = await fetch(`${baseUrl}/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  const json = (await response.json()) as { accessToken: string };
+  if (!response.ok) throw new Error(`Login failed for ${email}: ${JSON.stringify(json)}`);
+  return json.accessToken;
+}
+
+describe('erp config api', () => {
+  beforeAll(async () => {
+    embedded = await startEmbeddedPostgres();
+    process.env.DATABASE_URL = embedded.connectionString;
+    const { runMigrations } = await import('../db/migrate.js');
+    await runMigrations(embedded.connectionString);
+    passwordHash = await argon2.hash('ClubERP!club1');
+    club = await seedClub();
+    const { createApp } = await import('../app.js');
+    const app = createApp();
+    server = createServer(app);
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Could not bind test server');
+    baseUrl = `http://127.0.0.1:${address.port}`;
+    club.adminToken = await login('admin-erp@cluberp.local', 'ClubERP!club1');
+    editorToken = await login('editor-erp@cluberp.local', 'ClubERP!club1');
+  }, 60_000);
+
+  afterAll(async () => {
+    await new Promise<void>((resolve, reject) => server?.close((error) => (error ? reject(error) : resolve())));
+    const { closeDb } = await import('../db/client.js');
+    await closeDb();
+    await embedded?.stop();
+  });
+
+  it('lets an admin set squad scope and rejects editors', async () => {
+    const listed = await api(club.adminToken, club.tenantId, 'GET', '/v1/users?limit=20&offset=0');
+    expect(listed.status).toBe(200);
+    const editor = ((listed.json?.items ?? []) as Array<{ id: string; squadScope: string; permissions: string[] }>).find(
+      (row) => row.id === club.editorUserId,
+    );
+    expect(editor?.squadScope).toBe('all');
+    expect(editor?.permissions).toEqual(expect.arrayContaining(['medical.view', 'performance.view']));
+
+    const denied = await api(editorToken, club.tenantId, 'PATCH', `/v1/users/${club.editorUserId}`, {
+      squadScope: 'assigned',
+    });
+    expect(denied.status).toBe(403);
+
+    const updated = await api(club.adminToken, club.tenantId, 'PATCH', `/v1/users/${club.editorUserId}`, {
+      squadScope: 'assigned',
+    });
+    expect(updated.status).toBe(200);
+
+    const after = await api(club.adminToken, club.tenantId, 'GET', '/v1/users?limit=20&offset=0');
+    const scoped = ((after.json?.items ?? []) as Array<{ id: string; squadScope: string }>).find(
+      (row) => row.id === club.editorUserId,
+    );
+    expect(scoped?.squadScope).toBe('assigned');
+
+    const context = await api(editorToken, club.tenantId, 'GET', '/v1/me/context');
+    expect((context.json?.membership as { squadScope: string }).squadScope).toBe('assigned');
+  });
+
+  it('keeps player photos and documents when a partial edit omits them', async () => {
+    const photo = Buffer.from('keep-photo').toString('base64');
+    const documents = [
+      {
+        id: 'doc-keep',
+        name: 'ID',
+        category: 'id',
+        mimeType: 'image/png',
+        size: 4,
+        dataUrl: 'data:image/png;base64,xx',
+        uploadedAt: '2026-01-01',
+      },
+    ];
+    const saved = await api(club.adminToken, club.tenantId, 'PATCH', `/v1/players/${club.playerId}`, {
+      firstName: 'Nimal',
+      lastName: 'Perera',
+      squadId: club.squadId,
+      photoData: `data:image/png;base64,${photo}`,
+      documents,
+    });
+    expect(saved.status).toBe(200);
+
+    const partial = await api(club.adminToken, club.tenantId, 'PATCH', `/v1/players/${club.playerId}`, {
+      firstName: 'Nimal',
+      lastName: 'Silva',
+      squadId: club.squadId,
+    });
+    expect(partial.status).toBe(200);
+
+    const detail = await api(club.adminToken, club.tenantId, 'GET', `/v1/players/${club.playerId}`);
+    expect(detail.json?.lastName).toBe('Silva');
+    expect(String(detail.json?.photoData ?? '')).toContain('data:image/png');
+    expect(detail.json?.documents).toEqual(documents);
+  });
+});
+
+async function seedClub(): Promise<ClubFixture> {
+  const { withTransaction } = await import('../db/tenant-tx.js');
+  const { newId, normalizeEmail } = await import('../lib/ids.js');
+  const { provisionTenant } = await import('../services/provision.js');
+  const { tenants } = await import('../db/schema/tenants.js');
+  const { users } = await import('../db/schema/users.js');
+  const { memberships } = await import('../db/schema/rbac.js');
+  const { players, squads } = await import('../db/schema/rugby.js');
+
+  return withTransaction(async (tx) => {
+    const tenantId = newId();
+    await tx.insert(tenants).values({ id: tenantId, name: 'ERP Club', slug: 'erp-club' });
+    const createdRoles = await provisionTenant(tx, tenantId, 'ERP Club');
+    const adminUserId = newId();
+    await tx.insert(users).values({
+      id: adminUserId,
+      email: 'admin-erp@cluberp.local',
+      emailNormalized: normalizeEmail('admin-erp@cluberp.local'),
+      passwordHash,
+      displayName: 'ERP Admin',
+      emailVerifiedAt: new Date(),
+    });
+    await tx.insert(memberships).values({
+      id: newId(),
+      tenantId,
+      userId: adminUserId,
+      roleId: createdRoles.admin,
+    });
+    const editorUserId = newId();
+    await tx.insert(users).values({
+      id: editorUserId,
+      email: 'editor-erp@cluberp.local',
+      emailNormalized: normalizeEmail('editor-erp@cluberp.local'),
+      passwordHash,
+      displayName: 'ERP Editor',
+      emailVerifiedAt: new Date(),
+    });
+    await tx.insert(memberships).values({
+      id: newId(),
+      tenantId,
+      userId: editorUserId,
+      roleId: createdRoles.editor,
+    });
+    const squadId = newId();
+    await tx.insert(squads).values({ id: squadId, tenantId, code: 'SQD-0001', name: 'Senior' });
+    const playerId = newId();
+    await tx.insert(players).values({
+      id: playerId,
+      tenantId,
+      code: 'PLY-0001',
+      firstName: 'Nimal',
+      lastName: 'Perera',
+      squadId,
+      searchText: 'nimal perera',
+    });
+    return { tenantId, adminToken: '', adminUserId, editorUserId, playerId, squadId };
+  });
+}

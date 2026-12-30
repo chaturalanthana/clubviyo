@@ -11,6 +11,7 @@ export const userListItemSchema = z.object({
   membershipId: z.string().uuid(),
   status: recordStatusSchema,
   permissions: z.array(z.string()),
+  squadScope: z.enum(['all', 'assigned']),
   createdAt: z.string(),
 });
 
@@ -23,6 +24,7 @@ export const createUserRequestSchema = z
     password: z.string().min(10).max(200),
     roleKey: z.enum(ASSIGNABLE_ROLE_KEYS),
     permissions: z.array(z.string().refine(isPermissionKey)).optional(),
+    squadScope: z.enum(['all', 'assigned']).optional(),
   })
   .strict();
 
@@ -32,6 +34,7 @@ export const updateUserRequestSchema = z
     roleKey: z.enum(ASSIGNABLE_ROLE_KEYS).optional(),
     permissions: z.array(z.string().refine(isPermissionKey)).optional(),
     password: z.string().min(10).max(200).optional(),
+    squadScope: z.enum(['all', 'assigned']).optional(),
   })
   .strict();
 

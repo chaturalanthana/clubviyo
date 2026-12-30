@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ListResponse, PlayerDocument } from '@cluberp/shared';
 import { Button, DateInput, FormField, SelectInput, TextInput, feedback } from '@cluberp/ui';
-import { api, ApiClientError } from '../api.js';
+import { api, apiBlob, ApiClientError } from '../api.js';
 import { DocumentUploadPanel } from '../components/document-upload-panel.js';
 
 type FamilyMember = {
@@ -36,6 +36,7 @@ type PlayerDetail = {
   dateOfBirth: string | null;
   positionId: string | null;
   squadId: string | null;
+  jerseyNumber?: string | null;
   heightCm: number | null;
   weightKg: string | null;
   medicalNotes: string | null;
@@ -46,6 +47,7 @@ type PlayerDetail = {
   phone: string | null;
   email: string | null;
   photoData: string | null;
+  hasPhoto?: boolean;
   documents?: PlayerDocument[];
   status: string;
 };
@@ -76,6 +78,9 @@ export function PlayerFormPage() {
   const _docInputRef = useRef<HTMLInputElement>(null);
 
   const [section, setSection] = useState<SectionKey>('basic');
+  const [photoDirty, setPhotoDirty] = useState(false);
+  const [documentsDirty, setDocumentsDirty] = useState(false);
+  const [hydratedId, setHydratedId] = useState<string | null>(null);
   const [docCategory, _setDocCategory] = useState(DOCUMENT_CATEGORIES[0]!);
   const [_draggingDoc, _setDraggingDoc] = useState(false);
 
@@ -85,6 +90,7 @@ export function PlayerFormPage() {
     dateOfBirth: '',
     positionId: '',
     squadId: '',
+    jerseyNumber: '',
     heightCm: '',
     weightKg: '',
     phone: '',
@@ -117,13 +123,15 @@ export function PlayerFormPage() {
 
   useEffect(() => {
     const p = playerQuery.data;
-    if (!p) return;
+    if (!p || hydratedId === p.id) return;
+    setHydratedId(p.id);
     setForm({
       firstName: p.firstName ?? '',
       lastName: p.lastName ?? '',
       dateOfBirth: p.dateOfBirth ?? '',
       positionId: p.positionId ?? '',
       squadId: p.squadId ?? '',
+      jerseyNumber: p.jerseyNumber ?? '',
       heightCm: p.heightCm ? String(p.heightCm) : '',
       weightKg: p.weightKg ? String(p.weightKg) : '',
       phone: p.phone ?? '',
@@ -150,7 +158,23 @@ export function PlayerFormPage() {
       photoData: p.photoData ?? null,
       documents: Array.isArray(p.documents) ? p.documents : [],
     });
-  }, [playerQuery.data]);
+    if (!p.photoData && p.id) {
+      void apiBlob(`/v1/players/${p.id}/photo`)
+        .then(
+          (blob) =>
+            new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ''));
+              reader.onerror = () => reject(reader.error);
+              reader.readAsDataURL(blob);
+            }),
+        )
+        .then((photoData) => {
+          if (photoData) setForm((current) => (current.photoData ? current : { ...current, photoData }));
+        })
+        .catch(() => undefined);
+    }
+  }, [playerQuery.data, hydratedId]);
 
   const save = useMutation({
     mutationFn: () =>
@@ -162,6 +186,7 @@ export function PlayerFormPage() {
           dateOfBirth: form.dateOfBirth || null,
           positionId: form.positionId || null,
           squadId: form.squadId || null,
+          jerseyNumber: form.jerseyNumber || null,
           heightCm: form.heightCm ? Number(form.heightCm) : null,
           weightKg: form.weightKg ? Number(form.weightKg) : null,
           phone: form.phone || null,
@@ -172,8 +197,8 @@ export function PlayerFormPage() {
           guardianPhone: form.familyMembers[0]?.phone || form.guardianPhone || null,
           guardianEmail: form.familyMembers[0]?.email || form.guardianEmail || null,
           familyMembers: form.familyMembers.filter((m) => m.name.trim() || m.phone.trim() || m.email.trim()),
-          photoData: form.photoData,
-          documents: form.documents,
+          ...(photoDirty || !isEdit ? { photoData: form.photoData } : {}),
+          ...(documentsDirty || !isEdit ? { documents: form.documents } : {}),
         }),
       }),
     onSuccess: () => {
@@ -202,6 +227,7 @@ export function PlayerFormPage() {
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
+        setPhotoDirty(true);
         setForm((current) => ({ ...current, photoData: reader.result as string }));
       }
     };
@@ -227,6 +253,7 @@ export function PlayerFormPage() {
           dataUrl: reader.result,
           uploadedAt: new Date().toISOString(),
         };
+        setDocumentsDirty(true);
         setForm((current) => ({ ...current, documents: [...current.documents, doc] }));
       };
       reader.readAsDataURL(file);
@@ -381,7 +408,10 @@ export function PlayerFormPage() {
                       <Button
                         type="button"
                         variant="ghost"
-                        onClick={() => setForm((current) => ({ ...current, photoData: null }))}
+                        onClick={() => {
+                          setPhotoDirty(true);
+                          setForm((current) => ({ ...current, photoData: null }));
+                        }}
                       >
                         Remove
                       </Button>
@@ -410,6 +440,13 @@ export function PlayerFormPage() {
                     id="p-dob"
                     value={form.dateOfBirth}
                     onChange={(e) => setForm({ ...form, dateOfBirth: e.target.value })}
+                  />
+                </FormField>
+                <FormField label="Jersey number" htmlFor="p-jersey">
+                  <TextInput
+                    id="p-jersey"
+                    value={form.jerseyNumber}
+                    onChange={(e) => setForm({ ...form, jerseyNumber: e.target.value })}
                   />
                 </FormField>
                 <FormField label="Squad" htmlFor="p-squad">
@@ -504,13 +541,17 @@ export function PlayerFormPage() {
 
               <DocumentUploadPanel
                 documents={form.documents}
-                onAdd={(added) => setForm((current) => ({ ...current, documents: [...current.documents, ...added] }))}
-                onRemove={(id) =>
+                onAdd={(added) => {
+                  setDocumentsDirty(true);
+                  setForm((current) => ({ ...current, documents: [...current.documents, ...added] }));
+                }}
+                onRemove={(id) => {
+                  setDocumentsDirty(true);
                   setForm((current) => ({
                     ...current,
                     documents: current.documents.filter((item) => item.id !== id),
-                  }))
-                }
+                  }));
+                }}
               />
 
               <div className="flex justify-between border-t border-[var(--color-line)] pt-4">
