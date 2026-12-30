@@ -10,7 +10,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 - Device tests are being run separately on an emulator. This document does not treat those runs as passed.
 - Scenario D on a device (offline match event after app kill and reboot) has no result here. The JVM check that an offline match event survives database close and reopen passed. The instrumented test compiled.
 - Scenario H on a device has no result here. The API replay check and the JVM duplicate-count check passed. The instrumented test compiled.
-- Scenarios A, B, C, E, G and I are not defined yet.
+- The device parts of the other scenarios have no result here. See [Acceptance scenarios](#acceptance-scenarios).
 - SQLCipher and Keystore wrapping are in the database provider and key manager. A live encrypted-file inspection on a phone was not run.
 - `FLAG_SECURE` is set on `MainActivity`, so screenshots are blocked in the app. A device screenshot attempt was not run.
 - Performance numbers in the hardening report were measured on a cloud VM with Robolectric and an in-memory Room database. They are not phone numbers.
@@ -61,9 +61,13 @@ Match events now need `parameterVersionId` or `eventCode`. Events stored without
 
 Live check: `PATCH /v1/settings/club` with `{"timeZone":"UTC"}` returned `400` `VALIDATION_FAILED`.
 
-### Dashboard counts use fixed status codes
+### Availability and injury counts use fixed status codes
 
-Attendance rates count only status `present` (`apps/api/src/services/performance.ts` line 183; `apps/api/src/services/club.ts` lines 1886 and 2133). The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts` lines 198 and 225). A club can add other status codes. Those codes do not change these counts.
+Attendance uses the per-status `countsTowardAttendance` setting. Availability and injuries have no such setting. The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts`). A club can add other availability and injury codes. Those codes do not change these counts.
+
+### Attendance setting applies to past marks
+
+The setting has no history. Turning a status on or off changes the rate for every mark already recorded with it. A mark whose code is no longer in the set uses the default for its code: `present` and `late` count, others do not.
 
 ### Other contract notes
 
@@ -80,6 +84,36 @@ Attendance rates count only status `present` (`apps/api/src/services/performance
 
 Live check: the dashboard payload for the seeded squad listed upcoming fixtures with no opponent fields. `GET /v1/fixtures` and `GET /v1/opposition-teams` both returned `200`.
 
+## Acceptance scenarios
+
+| | Scenario |
+| --- | --- |
+| A | Coach marks attendance offline (including Late), then reconnects and syncs. Server and dashboard counts match, and Late counts as attended. |
+| B | Medical data is visible with `medical.view`, and hidden after the permission is revoked and after the medical offline window. An unsent outbox containing medical data is kept until sync rules apply. |
+| C | Two devices (or two coaches) edit the same attendance or availability. The conflict UI preserves both sides' choices until resolved. Neither silently overwrites. |
+| D | Offline match recording survives app kill and device reboot, and syncs once. |
+| E | Cross-club: a user of club A cannot read or write club B attendance, medical, sync or config by ID. |
+| F | Cricket sport, parameters and match template are created only through the ERP/API. Android Match Day shows cricket actions with no app code change. |
+| G | Match Day recorder permissions: only assigned recorders (when set) can record, and others see a clear block. Undo rules for own events with create permission still hold. |
+| H | Duplicate prevention: double-tap, replayed sync batch, kill mid-sync. The server has each event exactly once. |
+| I | App update or process restart mid-match with an unsent outbox: the Room migration keeps the outbox. Recordings survive and sync once after the update. |
+
+Automated tests cover these parts. None of them runs on a phone.
+
+| | Covered by automated tests | Still device-only |
+| --- | --- | --- |
+| A | `attendance-counts.test.ts`: Late sent through sync counts in both dashboards and the report. `AttendanceSyncTest`: Late marked offline counts before and after sync, and is sent once. | Airplane mode on a phone, then reconnect. |
+| B | `backend-safety.test.ts`, `backend-sync.test.ts`: medical data is redacted without `medical.view`. `FailureAndSecurityTest`: the cache is redacted after a revoke and the pending injury is kept. `OfflineAccessPolicyTest`, `OfflineWindowHardeningTest`: the medical window. | Revoke during a signed-in session, and the window expiring on a phone. |
+| C | `backend-sync.test.ts`: attendance and availability conflicts keep the other coach's row and return it. `AttendanceSyncTest`: another coach's later mark replaces a settled local mark. | Two phones, and choosing a side in the conflict screens. |
+| D | `ScenarioAcceptanceTest`: the event survives a database close and reopen. | App kill and reboot. |
+| E | `attendance-counts.test.ts`: attendance, players, availability, injuries, sync, option sets, parameters and templates by ID. Also `backend-safety.test.ts`, `backend-engine.test.ts`, `backend-sync.test.ts` and `hardening.test.ts`. | None. The server enforces this. |
+| F | `hardening.test.ts`: setup through the API. `ScenarioAcceptanceTest`: cricket tiles from synced config. | Tiles on a phone. |
+| G | `backend-sync.test.ts`: recorder block. `backend-engine.test.ts`: undo of own events only. `MatchDayScreensTest`: a block reason hides the tiles, tested with a missing template. | The recorder block message, and two signed-in users on phones. |
+| H | `backend-sync.test.ts`, `hardening.test.ts`: replayed and concurrent batches. `ScenarioAcceptanceTest`: duplicate local rows count once. | Double-tap and kill mid-sync. |
+| I | `RoomMigrationTest`: the outbox survives the Room migration. | Installing an update mid-match. |
+
+The API tests are in `apps/api/src/__tests__`. The others are JVM tests under `apps/android`.
+
 ## Setup limitations
 
 - Seed does not create a training session, fixture, match squad or recorders. This docs pass created a fixture through the API while checking the live contract.
@@ -90,6 +124,5 @@ Live check: the dashboard payload for the seeded squad listed upcoming fixtures 
 
 ## Still open
 
-- Acceptance scenarios A, B, C, E, G and I still need definitions.
 - Device tests, including app kill and reboot, are being run separately on an emulator. Until those results are in, they stay unproven.
 - A release signing key and a real HTTPS API host are still needed before publishing.

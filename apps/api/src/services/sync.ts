@@ -128,6 +128,7 @@ export async function pullConfig(ctx: TenantContext, sinceRaw: string | undefine
           label: item.label,
           sortOrder: item.sortOrder,
           status: item.status,
+          countsTowardAttendance: item.countsTowardAttendance,
         }));
       const itemChanged = itemRows.some(
         (item) => item.optionSetId === row.id && changedSince(item.updatedAt, since),

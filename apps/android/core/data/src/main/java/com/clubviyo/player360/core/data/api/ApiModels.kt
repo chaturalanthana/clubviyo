@@ -157,6 +157,8 @@ data class OptionItemDto(
     val label: String,
     val sortOrder: Int = 0,
     val status: String = "active",
+    /** Null when the row was cached before the server sent this setting. */
+    val countsTowardAttendance: Boolean? = null,
 )
 
 @Serializable

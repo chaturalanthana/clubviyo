@@ -20,6 +20,7 @@ import com.clubviyo.player360.core.data.db.DatabaseProvider
 import com.clubviyo.player360.core.data.db.OutboxStatus
 import com.clubviyo.player360.core.data.db.Player360Database
 import com.clubviyo.player360.core.data.db.SyncMetaEntity
+import com.clubviyo.player360.core.data.feature.ATTENDANCE_STATUS_SET
 import com.clubviyo.player360.core.data.feature.FeatureAccess
 import com.clubviyo.player360.core.data.offline.OfflineAccessPolicy
 import com.clubviyo.player360.core.data.offline.OfflinePolicy
@@ -142,6 +143,7 @@ class SyncEngine @Inject constructor(
             submitted += chunk.size
         }
         sessionStore.markServerCheck(System.currentTimeMillis())
+        refreshPushedAttendance(db, pending.filter { it.type == "attendance.upsert" }.mapNotNull { it.squadId }.distinct())
         return SyncRunResult.Success(submitted)
     }
 
@@ -207,11 +209,23 @@ class SyncEngine @Inject constructor(
         )
     }
 
+    /** The pull at the start of the run predates the push, so cached marks would lag what was just saved. */
+    private suspend fun refreshPushedAttendance(db: Player360Database, squadIds: List<String>) {
+        try {
+            squadIds.forEach { pullSquad(db, it) }
+        } catch (_: IOException) {
+            // The marks are already saved on the server. The next run pulls them.
+        }
+    }
+
     private suspend fun pullConfig(db: Player360Database) {
-        var since = db.syncMetaDao().get(KEY_CONFIG_CURSOR)
         var merged = db.configCacheDao().get("config")?.json?.let {
             runCatching { json.decodeFromString<SyncConfigResponse>(it) }.getOrNull()
         }
+        // An older app version drops settings it does not know, and an incremental pull would not resend them.
+        val missingCounts = merged?.optionSets?.upserts.orEmpty()
+            .any { set -> set.code == ATTENDANCE_STATUS_SET && set.items.any { it.countsTowardAttendance == null } }
+        var since = if (missingCounts) null else db.syncMetaDao().get(KEY_CONFIG_CURSOR)
         do {
             val response = api.syncConfig(since)
             val body = response.body() ?: return
@@ -285,6 +299,7 @@ class SyncEngine @Inject constructor(
             db.sessionCacheDao().purgeMissingInSquad(squadId, it)
         }
         db.attendanceCacheDao().purgeOrphaned()
+        db.localAttendanceDao().purgeSettled(squadId)
         storeSquadCollection(db, squadId, "fixtures", body.fixtures)
         storeSquadCollection(db, squadId, "matchSquad", body.matchSquad)
         storeSquadCollection(db, squadId, "availability", body.availability)

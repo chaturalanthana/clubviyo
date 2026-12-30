@@ -8,6 +8,7 @@ import type {
   UpdateParameter,
   UpdateTemplate,
 } from '@cluberp/shared';
+import { ATTENDANCE_STATUS_SET, defaultCountsTowardAttendance } from '@cluberp/shared';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import {
@@ -214,6 +215,7 @@ export async function listOptionSets(ctx: TenantContext) {
             label: item.label,
             sortOrder: item.sortOrder,
             status: item.status,
+            countsTowardAttendance: item.countsTowardAttendance,
           })),
       })),
     };
@@ -224,10 +226,22 @@ export async function getOptionSet(ctx: TenantContext, id: string) {
   return withTenantTransaction(ctx.tenantId, (tx) => loadOptionSet(tx, ctx.tenantId, id));
 }
 
+function assertCountsAllowed(setCode: string, countsTowardAttendance: boolean | undefined) {
+  if (!countsTowardAttendance || setCode === ATTENDANCE_STATUS_SET) return;
+  throw Errors.validation('Only attendance statuses can count toward attendance.', {
+    countsTowardAttendance: 'Only available for attendance statuses.',
+  });
+}
+
+function countsForNewItem(setCode: string, item: { code: string; countsTowardAttendance?: boolean }) {
+  return item.countsTowardAttendance ?? (setCode === ATTENDANCE_STATUS_SET && defaultCountsTowardAttendance(item.code));
+}
+
 async function replaceOptionItems(
   tx: DbTx,
   tenantId: string,
   optionSetId: string,
+  setCode: string,
   items: NonNullable<CreateOptionSet['items']>,
 ) {
   const existing = await tx
@@ -245,6 +259,7 @@ async function replaceOptionItems(
   }
   let order = 0;
   for (const item of items) {
+    assertCountsAllowed(setCode, item.countsTowardAttendance);
     const current = existing.find((row) => row.id === item.id || row.code === item.code);
     if (current) {
       await tx
@@ -254,6 +269,7 @@ async function replaceOptionItems(
           label: item.label,
           sortOrder: item.sortOrder ?? order,
           status: item.status ?? 'active',
+          countsTowardAttendance: item.countsTowardAttendance ?? current.countsTowardAttendance,
           updatedAt: new Date(),
         })
         .where(eq(optionItems.id, current.id));
@@ -266,6 +282,7 @@ async function replaceOptionItems(
         label: item.label,
         sortOrder: item.sortOrder ?? order,
         status: item.status ?? 'active',
+        countsTowardAttendance: countsForNewItem(setCode, item),
       });
     }
     order += 1;
@@ -288,7 +305,7 @@ export async function saveOptionSet(ctx: TenantContext, input: CreateOptionSet, 
         .where(and(eq(optionSets.id, id), eq(optionSets.tenantId, ctx.tenantId)))
         .returning();
       if (!row) throw Errors.notFound('Option set not found.');
-      if (input.items) await replaceOptionItems(tx, ctx.tenantId, id, input.items);
+      if (input.items) await replaceOptionItems(tx, ctx.tenantId, id, row.code, input.items);
       return loadOptionSet(tx, ctx.tenantId, id);
     }
     const setId = newId();
@@ -299,7 +316,7 @@ export async function saveOptionSet(ctx: TenantContext, input: CreateOptionSet, 
       name: input.name,
       status: input.status ?? 'active',
     });
-    if (input.items) await replaceOptionItems(tx, ctx.tenantId, setId, input.items);
+    if (input.items) await replaceOptionItems(tx, ctx.tenantId, setId, code, input.items);
     return loadOptionSet(tx, ctx.tenantId, setId);
     });
   } catch (error) {
@@ -322,12 +339,13 @@ export async function deleteOptionSet(ctx: TenantContext, id: string) {
 export async function saveOptionItem(
   ctx: TenantContext,
   optionSetId: string,
-  input: { code: string; label: string; sortOrder?: number; status?: string },
+  input: { code: string; label: string; sortOrder?: number; status?: string; countsTowardAttendance?: boolean },
   id?: string,
 ) {
   try {
     return await withTenantTransaction(ctx.tenantId, async (tx) => {
-    await loadOptionSet(tx, ctx.tenantId, optionSetId);
+    const set = await loadOptionSet(tx, ctx.tenantId, optionSetId);
+    assertCountsAllowed(set.code, input.countsTowardAttendance);
     if (id) {
       const [row] = await tx
         .update(optionItems)
@@ -336,6 +354,7 @@ export async function saveOptionItem(
           ...(input.label ? { label: input.label } : {}),
           ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
           ...(input.status ? { status: input.status } : {}),
+          ...(input.countsTowardAttendance !== undefined ? { countsTowardAttendance: input.countsTowardAttendance } : {}),
           updatedAt: new Date(),
         })
         .where(and(eq(optionItems.id, id), eq(optionItems.tenantId, ctx.tenantId), eq(optionItems.optionSetId, optionSetId)))
@@ -357,6 +376,7 @@ export async function saveOptionItem(
         label: input.label,
         sortOrder: input.sortOrder ?? 0,
         status: input.status ?? 'active',
+        countsTowardAttendance: countsForNewItem(set.code, input),
       })
       .returning();
     await tx

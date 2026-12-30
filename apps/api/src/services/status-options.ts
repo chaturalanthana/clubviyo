@@ -1,3 +1,4 @@
+import { ATTENDANCE_STATUS_SET, defaultCountsTowardAttendance } from '@cluberp/shared';
 import { and, eq } from 'drizzle-orm';
 import type { DbTx } from '../db/types.js';
 import { optionItems, optionSets } from '../db/schema/performance.js';
@@ -36,4 +37,29 @@ export async function assertStatusOption(
   throw Errors.validation(`Unknown ${label}.`, {
     status: allowInactive ? `Unknown ${label}.` : `Not an active ${label}.`,
   });
+}
+
+/**
+ * Includes deactivated statuses, so past marks keep their meaning. A mark whose code is no longer
+ * in the set, for example after a rename, uses the default for that code.
+ */
+export async function loadAttendanceCounter(tx: DbTx, tenantId: string): Promise<(status: string) => boolean> {
+  const rows = await tx
+    .select({ code: optionItems.code, counts: optionItems.countsTowardAttendance })
+    .from(optionItems)
+    .innerJoin(optionSets, eq(optionSets.id, optionItems.optionSetId))
+    .where(
+      and(
+        eq(optionItems.tenantId, tenantId),
+        eq(optionSets.tenantId, tenantId),
+        eq(optionSets.code, ATTENDANCE_STATUS_SET),
+      ),
+    );
+  const countsByCode = new Map(rows.map((row) => [row.code, row.counts]));
+  return (status) => countsByCode.get(status) ?? defaultCountsTowardAttendance(status);
+}
+
+export function attendanceRatePercent(rows: Array<{ status: string }>, counts: (status: string) => boolean): number {
+  if (!rows.length) return 0;
+  return Math.round((rows.filter((row) => counts(row.status)).length / rows.length) * 100);
 }
