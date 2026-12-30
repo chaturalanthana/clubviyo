@@ -3,12 +3,14 @@ import { catalogKeysForRole, type AssignableRoleKey } from '@cluberp/shared';
 import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
+import { emailVerificationTokens } from '../db/schema/email-verification.js';
 import { passwordResetTokens } from '../db/schema/password-reset.js';
 import { membershipPermissions, memberships, permissions, rolePermissions, roles } from '../db/schema/rbac.js';
 import { sessions } from '../db/schema/sessions.js';
 import { tenants } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
+import { isForeignKeyViolation } from '../errors/client-error.js';
 import { newId, normalizeEmail } from '../lib/ids.js';
 import { listResponse, pageSlice, parseListQuery } from '../lib/list-query.js';
 import { writeAudit } from './audit.js';
@@ -228,6 +230,10 @@ export async function setUserStatus(ctx: TenantContext, userId: string, status: 
   });
 }
 
+/**
+ * Removes the user from this club. The account itself is deleted only when nothing else uses it, so records the user
+ * created keep pointing to a real person.
+ */
 export async function deleteUser(ctx: TenantContext, userId: string) {
   if (ctx.userId && userId === ctx.userId) {
     throw Errors.validation('You cannot delete your own account.');
@@ -265,19 +271,26 @@ export async function deleteUser(ctx: TenantContext, userId: string) {
     }
 
     await tx.delete(membershipPermissions).where(eq(membershipPermissions.membershipId, target.membershipId));
-    await tx.delete(memberships).where(eq(memberships.id, target.membershipId));
+    const removed = await tx.delete(memberships).where(eq(memberships.id, target.membershipId)).returning({ id: memberships.id });
+    if (removed.length === 0) throw Errors.notFound('User not found.');
     await writeAudit(tx, ctx, { action: 'delete', entityType: 'user', entityId: userId, entityLabel: target.email });
 
     const [otherMemberships] = await tx
       .select({ total: count() })
       .from(memberships)
       .where(eq(memberships.userId, userId));
-    if (Number(otherMemberships?.total ?? 0) === 0) {
-      await tx.delete(sessions).where(eq(sessions.userId, userId));
-      await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
-      await tx.delete(users).where(eq(users.id, userId));
-    }
+    if (Number(otherMemberships?.total ?? 0) > 0) return { id: userId, accountKept: true };
 
-    return { id: userId };
+    await tx.delete(sessions).where(eq(sessions.userId, userId));
+    await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+    await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, userId));
+    try {
+      // The nested transaction is a savepoint. Without it a refused delete aborts the whole transaction.
+      await tx.transaction((nested) => nested.delete(users).where(eq(users.id, userId)));
+      return { id: userId, accountKept: false };
+    } catch (error) {
+      if (!isForeignKeyViolation(error)) throw error;
+      return { id: userId, accountKept: true };
+    }
   });
 }

@@ -27,6 +27,7 @@ import {
 import { matchRecorders } from '../db/schema/performance.js';
 import { fixtures, matchSquad, players, squads } from '../db/schema/rugby.js';
 import { memberships } from '../db/schema/rbac.js';
+import { users } from '../db/schema/users.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
 import { Errors } from '../errors/app-error.js';
@@ -869,27 +870,43 @@ async function getMatchSquadInTx(tx: DbTx, ctx: TenantContext, fixtureId: string
 export async function getMatchRecorders(ctx: TenantContext, fixtureId: string) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     await requireFixture(tx, ctx, fixtureId);
-    const rows = await tx
-      .select()
-      .from(matchRecorders)
-      .where(and(eq(matchRecorders.fixtureId, fixtureId), eq(matchRecorders.tenantId, ctx.tenantId)));
-    return { items: rows };
+    return listMatchRecordersInTx(tx, ctx, fixtureId);
   });
+}
+
+/** Includes recorders who have since lost access to the club, so an admin can see and replace them. */
+async function listMatchRecordersInTx(tx: DbTx, ctx: TenantContext, fixtureId: string) {
+  const rows = await tx
+    .select({ recorder: matchRecorders, displayName: users.displayName, membershipStatus: memberships.status })
+    .from(matchRecorders)
+    .innerJoin(users, eq(users.id, matchRecorders.userId))
+    .leftJoin(memberships, and(eq(memberships.userId, matchRecorders.userId), eq(memberships.tenantId, ctx.tenantId)))
+    .where(and(eq(matchRecorders.fixtureId, fixtureId), eq(matchRecorders.tenantId, ctx.tenantId)));
+  return {
+    items: rows.map(({ recorder, displayName, membershipStatus }) => ({
+      ...recorder,
+      displayName,
+      hasAccess: membershipStatus === 'active',
+    })),
+  };
 }
 
 export async function saveMatchRecorders(ctx: TenantContext, fixtureId: string, userIds: string[]) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     await requireFixture(tx, ctx, fixtureId);
-    await tx
+    const previous = await tx
       .delete(matchRecorders)
-      .where(and(eq(matchRecorders.fixtureId, fixtureId), eq(matchRecorders.tenantId, ctx.tenantId)));
+      .where(and(eq(matchRecorders.fixtureId, fixtureId), eq(matchRecorders.tenantId, ctx.tenantId)))
+      .returning({ userId: matchRecorders.userId });
     for (const userId of userIds) {
       const [membership] = await tx
         .select({ id: memberships.id })
         .from(memberships)
         .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId), eq(memberships.status, 'active')))
         .limit(1);
-      if (!membership) throw Errors.validation('Recorder is not a club member.', { userIds: 'Unknown user.' });
+      if (!membership && !previous.some((row) => row.userId === userId)) {
+        throw Errors.validation('Recorder is not a club member.', { userIds: 'Unknown user.' });
+      }
       await tx.insert(matchRecorders).values({
         id: newId(),
         tenantId: ctx.tenantId,
@@ -897,10 +914,6 @@ export async function saveMatchRecorders(ctx: TenantContext, fixtureId: string, 
         userId,
       });
     }
-    const rows = await tx
-      .select()
-      .from(matchRecorders)
-      .where(and(eq(matchRecorders.fixtureId, fixtureId), eq(matchRecorders.tenantId, ctx.tenantId)));
-    return { items: rows };
+    return listMatchRecordersInTx(tx, ctx, fixtureId);
   });
 }

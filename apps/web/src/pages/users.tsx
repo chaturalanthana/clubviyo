@@ -21,9 +21,13 @@ export function UsersPage() {
   });
 
   const remove = useMutation({
-    mutationFn: (id: string) => api(`/v1/users/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      feedback.success('User deleted.');
+    mutationFn: (user: UserListItem) => api<{ id: string; accountKept: boolean }>(`/v1/users/${user.id}`, { method: 'DELETE' }),
+    onSuccess: ({ accountKept }, user) => {
+      feedback.success(
+        accountKept
+          ? `${user.displayName} no longer has access to this club. Their account and past records were kept.`
+          : `${user.displayName} deleted.`,
+      );
       setDeleteTarget(null);
       void queryClient.invalidateQueries({ queryKey: ['users'] });
     },
@@ -90,7 +94,7 @@ export function UsersPage() {
         title="Delete user?"
         description={
           deleteTarget
-            ? `Remove ${deleteTarget.displayName} (${deleteTarget.email}) from this club? At least one active admin user must remain.`
+            ? `Remove ${deleteTarget.displayName} (${deleteTarget.email}) from this club? They lose access straight away. Records they created are kept. At least one active admin user must remain.`
             : ''
         }
         confirmLabel="Delete"
@@ -98,7 +102,7 @@ export function UsersPage() {
         confirmLoading={remove.isPending}
         onOpenChange={(next) => !next && setDeleteTarget(null)}
         onConfirm={() => {
-          if (deleteTarget) remove.mutate(deleteTarget.id);
+          if (deleteTarget) remove.mutate(deleteTarget);
         }}
       />
     </div>

@@ -65,6 +65,15 @@ export async function send(
   return { status: response.status, json: text ? JSON.parse(text) : null };
 }
 
+export async function login(email: string, password = PASSWORD): Promise<ApiResult> {
+  const response = await fetch(`${baseUrl}/v1/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  return { status: response.status, json: (await response.json()) as Json };
+}
+
 export async function create(as: Club, pathname: string, body: unknown): Promise<string> {
   const result = await send('POST', pathname, body, { club: as });
   if (result.status !== 201) throw new Error(`POST ${pathname}: ${result.status} ${JSON.stringify(result.json)}`);
@@ -147,13 +156,8 @@ async function seedClub(slug: string): Promise<Club> {
     await tx.insert(memberships).values({ id: newId(), tenantId, userId, roleId: roles.admin });
   });
 
-  const login = await fetch(`${baseUrl}/v1/auth/login`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password: PASSWORD }),
-  });
-  const { accessToken } = (await login.json()) as { accessToken: string };
-  const seeded = { tenantId, userId, token: accessToken } as Club;
+  const { json } = await login(email);
+  const seeded = { tenantId, userId, token: json?.accessToken } as Club;
 
   seeded.seasonId = await create(seeded, '/v1/seasons', { name: '2026', startDate: '2026-01-01', endDate: '2026-12-31' });
   seeded.positionId = await create(seeded, '/v1/player-positions', { name: 'Opener' });

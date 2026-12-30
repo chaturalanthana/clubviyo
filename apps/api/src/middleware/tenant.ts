@@ -54,6 +54,7 @@ export async function resolveTenant(req: Request, _res: Response, next: NextFunc
       const tenant: TenantContext = {
         tenantId,
         userId: req.auth.userId,
+        isPlatformAdmin: true,
         sessionId: req.auth.sessionId,
         permissions: new Set(catalogPermissionKeys() as PermissionKey[]),
         squadScope: 'all',

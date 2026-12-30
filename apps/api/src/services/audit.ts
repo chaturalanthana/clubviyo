@@ -18,7 +18,7 @@ export async function writeAudit(
   await tx.insert(auditEvents).values({
     id: newId(),
     tenantId: ctx.tenantId,
-    actorUserId: ctx.userId,
+    actorUserId: ctx.isPlatformAdmin ? null : ctx.userId,
     action: input.action,
     entityType: input.entityType,
     entityId: input.entityId,

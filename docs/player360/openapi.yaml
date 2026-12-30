@@ -590,7 +590,7 @@ paths:
       tags: [Fixtures]
       operationId: saveMatchRecorders
       summary: Replace match recorders
-      description: Requires `fixtures.edit` or `performance.administer`. If any recorders are assigned, only those users may record or reverse events.
+      description: Requires `fixtures.edit` or `performance.administer`. If any recorders are assigned, only those users may record or reverse events. A user without access to the club can stay assigned but cannot be added.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -1709,6 +1709,37 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
+        '401':
+          $ref: '#/components/responses/Unauthenticated'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Configuration]
+      operationId: deleteUser
+      summary: Remove a user from the club
+      description: |
+        Requires `users.administer`. Removes the membership and permissions. The account is deleted only when no
+        record and no other club uses it. Otherwise it is kept with its history and `accountKept` is true.
+      parameters:
+        - $ref: '#/components/parameters/UuidId'
+      responses:
+        '200':
+          description: Access removed
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, accountKept]
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  accountKept:
+                    type: boolean
         '400':
           $ref: '#/components/responses/ValidationFailed'
         '401':
@@ -2871,6 +2902,16 @@ components:
           type: array
           items:
             type: object
+            required: [userId, displayName, hasAccess]
+            properties:
+              userId:
+                type: string
+                format: uuid
+              displayName:
+                type: string
+              hasAccess:
+                type: boolean
+                description: False when the user was removed from the club or is not active.
     SaveMatchRecordersRequest:
       type: object
       additionalProperties: false

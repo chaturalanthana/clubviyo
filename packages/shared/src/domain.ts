@@ -114,6 +114,13 @@ export const matchResultSchema = z.object({
     .optional(),
 });
 
+/** An empty list is valid and clears the squad. A missing one is not. */
+export const squadPlayersSchema = z.object({
+  playerIds: z.array(z.string().uuid()).refine((items) => hasDistinct(items, (item) => item), 'List each player once.'),
+  positions: z.record(z.string().uuid(), z.string().uuid().nullable()).optional(),
+});
+export type SquadPlayers = z.infer<typeof squadPlayersSchema>;
+
 export const trainingSessionSchema = z.object({
   squadId: z.string().uuid(),
   venueId: z.string().uuid().nullable().optional(),

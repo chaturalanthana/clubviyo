@@ -6,6 +6,7 @@ import {
   type CreateExpense,
   type CreateIncome,
   type NamedRegistryKey,
+  type SquadPlayers,
   type UpdateExpense,
   type UpdateIncome,
   type UpdateSquad,
@@ -479,6 +480,7 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
   const row = await withTenantTransaction(ctx.tenantId, async (tx) => {
     const firstName = String(input.firstName ?? '');
     const lastName = String(input.lastName ?? '');
+    const joinedOn = (input.joinedOn as string) || undefined;
     const payload = {
       firstName,
       lastName,
@@ -489,7 +491,7 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
       company: (input.company as string) || null,
       batchYear: typeof input.batchYear === 'number' ? input.batchYear : null,
       photoData: (input.photoData as string) || null,
-      joinedOn: (input.joinedOn as string) || todayIso(),
+      ...(joinedOn ? { joinedOn } : {}),
       emailOptIn: input.emailOptIn !== false,
       smsOptIn: input.smsOptIn !== false,
       status: (input.status as string) || 'active',
@@ -510,7 +512,7 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
     const code = await nextCode(tx, ctx.tenantId, 'members', 'MEM');
     const [created] = await tx
       .insert(members)
-      .values({ id: newId(), tenantId: ctx.tenantId, code, ...payload })
+      .values({ id: newId(), tenantId: ctx.tenantId, code, ...payload, joinedOn: joinedOn ?? todayIso() })
       .returning();
     return created;
   });
@@ -1136,8 +1138,7 @@ export async function getSquad(ctx: TenantContext, idOrCode: string) {
 export async function setSquadPlayers(
   ctx: TenantContext,
   idOrCode: string,
-  playerIds: string[],
-  positions?: Record<string, string | null>,
+  { playerIds, positions = {} }: SquadPlayers,
 ) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const [squad] = await tx
@@ -1152,7 +1153,7 @@ export async function setSquadPlayers(
       .limit(1);
     if (!squad) throw Errors.notFound('Squad not found.');
     assertSquadAccess(ctx, squad.id, 'Squad not found.');
-    const selected = new Set(playerIds.filter((id) => isUuid(id)));
+    const selected = new Set(playerIds);
     const current = await tx
       .select({ id: players.id })
       .from(players)
@@ -1179,17 +1180,13 @@ export async function setSquadPlayers(
         .set({ squadId: squad.id, updatedAt: new Date() })
         .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)));
     }
-    if (positions && typeof positions === 'object') {
-      for (const [playerId, positionId] of Object.entries(positions)) {
-        if (!isUuid(playerId)) continue;
-        await requireClubPlayer(tx, ctx, playerId);
-        const validPos = positionId && isUuid(positionId) ? positionId : null;
-        await requireClubReferences(tx, ctx, { positionId: validPos });
-        await tx
-          .update(players)
-          .set({ positionId: validPos, updatedAt: new Date() })
-          .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)));
-      }
+    for (const [playerId, positionId] of Object.entries(positions)) {
+      await requireClubPlayer(tx, ctx, playerId);
+      await requireClubReferences(tx, ctx, { positionId });
+      await tx
+        .update(players)
+        .set({ positionId, updatedAt: new Date() })
+        .where(and(eq(players.id, playerId), eq(players.tenantId, ctx.tenantId)));
     }
     return { squadId: squad.id, count: selected.size };
   });
@@ -1276,7 +1273,13 @@ export async function getStaff(ctx: TenantContext, idOrCode: string) {
   });
 }
 
-async function requireUnlinkedUser(tx: DbTx, ctx: TenantContext, userId: string, staffId: string) {
+async function requireLinkableUser(tx: DbTx, ctx: TenantContext, userId: string, staffId: string) {
+  const [member] = await tx
+    .select({ id: memberships.id })
+    .from(memberships)
+    .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId), eq(memberships.status, 'active')))
+    .limit(1);
+  if (!member) throw Errors.notFound('User not found.');
   const [linked] = await tx
     .select({ id: staff.id })
     .from(staff)
@@ -1290,14 +1293,6 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
     const firstName = String(input.firstName ?? '');
     const lastName = String(input.lastName ?? '');
     const userId = input.userId === undefined ? undefined : ((input.userId as string) || null);
-    if (userId) {
-      const [member] = await tx
-        .select({ id: memberships.id })
-        .from(memberships)
-        .where(and(eq(memberships.tenantId, ctx.tenantId), eq(memberships.userId, userId), eq(memberships.status, 'active')))
-        .limit(1);
-      if (!member) throw Errors.notFound('User not found.');
-    }
     if (Array.isArray(input.squadIds)) {
       for (const squadId of input.squadIds as string[]) {
         await requireClubSquad(tx, ctx, squadId);
@@ -1336,7 +1331,8 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
         throw Errors.notFound();
       }
       staffId = existing.id;
-      if (userId) await requireUnlinkedUser(tx, ctx, userId, existing.id);
+      // The linked user may have been removed from the club since. The rest of the record must stay editable.
+      if (userId && userId !== existing.userId) await requireLinkableUser(tx, ctx, userId, existing.id);
       const [row] = await tx
         .update(staff)
         .set(payload)
@@ -1345,7 +1341,7 @@ export async function saveStaff(ctx: TenantContext, input: Record<string, unknow
       if (!row) throw Errors.notFound();
     } else {
       staffId = newId();
-      if (userId) await requireUnlinkedUser(tx, ctx, userId, staffId);
+      if (userId) await requireLinkableUser(tx, ctx, userId, staffId);
       const code = await nextCode(tx, ctx.tenantId, 'staff', 'STF');
       await tx.insert(staff).values({
         id: staffId,

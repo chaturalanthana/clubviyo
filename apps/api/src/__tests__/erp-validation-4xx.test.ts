@@ -198,6 +198,57 @@ describe('ERP invalid requests', () => {
     expect((await send('POST', '/v1/membership-plans', { ...plan, fee: '9999999999.99' })).status).toBe(201);
   });
 
+  it('keeps the joined date when a member is edited without one', async () => {
+    const id = await create(club, '/v1/members', { ...NAMES, joinedOn: '2019-03-04' });
+    for (const joinedOn of [undefined, null, '']) {
+      const edited = await send('PATCH', `/v1/members/${id}`, { ...NAMES, phone: '0771234567', joinedOn });
+      expect([joinedOn, edited.status, edited.json?.joinedOn]).toEqual([joinedOn, 200, '2019-03-04']);
+    }
+    expect((await send('PATCH', `/v1/members/${id}`, { ...NAMES, joinedOn: '2020-02-29' })).json?.joinedOn).toBe('2020-02-29');
+    const today = new Date().toISOString().slice(0, 10);
+    expect((await send('POST', '/v1/members', NAMES)).json?.joinedOn).toBe(today);
+  });
+
+  it('refuses an invalid squad player list and leaves the squad unchanged', async () => {
+    const squadId = await create(club, '/v1/squads', { name: 'Roster' });
+    const [first, second] = [
+      await create(club, '/v1/players', { ...NAMES, squadId, positionId: club.positionId }),
+      await create(club, '/v1/players', { ...NAMES, squadId, positionId: club.positionId }),
+    ];
+    const roster = async () => {
+      const { rows } = await getPool().query('SELECT id, squad_id, position_id, updated_at FROM players WHERE id = ANY($1) ORDER BY id', [
+        [first, second],
+      ]);
+      return rows;
+    };
+    const before = await roster();
+    const url = `/v1/squads/${squadId}/players`;
+    const cases: Case[] = [
+      ['no body', 'PUT', url, undefined, 400],
+      ['no list', 'PUT', url, {}, 400, 'playerIds'],
+      ['only positions', 'PUT', url, { positions: {} }, 400, 'playerIds'],
+      ['null list', 'PUT', url, { playerIds: null }, 400, 'playerIds'],
+      ['one ID, not a list', 'PUT', url, { playerIds: first }, 400, 'playerIds'],
+      ['object', 'PUT', url, { playerIds: { 0: first } }, 400, 'playerIds'],
+      ['malformed ID', 'PUT', url, { playerIds: ['nope'] }, 400, 'playerIds'],
+      ['one malformed ID', 'PUT', url, { playerIds: [first, 'nope'] }, 400, 'playerIds'],
+      ['repeated player', 'PUT', url, { playerIds: [first, first] }, 400, 'playerIds'],
+      ['positions not an object', 'PUT', url, { playerIds: [first], positions: 'x' }, 400, 'positions'],
+      ['malformed position', 'PUT', url, { playerIds: [first], positions: { [first]: 'nope' } }, 400, 'positions'],
+      ['malformed position player', 'PUT', url, { playerIds: [first], positions: { nope: club.positionId } }, 400, 'positions'],
+      ['other club position', 'PUT', url, { playerIds: [first], positions: { [first]: other.positionId } }, 400, 'positionId'],
+    ];
+    for (const [label, id] of unusable(other.playerId)) cases.push([`player ${label}`, 'PUT', url, { playerIds: [first, id] }, 404]);
+    await checkCases(cases);
+    expect(await roster()).toEqual(before);
+
+    const saved = await send('PUT', url, { playerIds: [first], positions: { [first]: null } });
+    expect(saved).toEqual({ status: 200, json: { squadId, count: 1 } });
+    expect(await rowOf('players', first)).toMatchObject({ squad_id: squadId, position_id: null });
+    expect(await rowOf('players', second)).toMatchObject({ squad_id: null, position_id: club.positionId });
+    expect((await send('PUT', url, { playerIds: [] })).json).toEqual({ squadId, count: 0 });
+  });
+
   it('records a subscription payment after the Subscriptions category is renamed', async () => {
     const renewal = { memberIds: [mine.memberId], planId: mine.planId, paidOn: '2026-12-01' };
     const rename = `UPDATE income_categories SET name = $1 WHERE tenant_id = $2 AND name = $3`;
