@@ -1,10 +1,69 @@
 import { NAMED_REGISTRIES } from '@cluberp/shared';
+import { and, eq } from 'drizzle-orm';
 import type { DbTx } from '../db/types.js';
 import { namedRegistryTables, membershipPlans, seasons } from '../db/schema/master-data.js';
 import { notificationTemplates } from '../db/schema/notifications.js';
+import { optionItems, optionSets } from '../db/schema/performance.js';
 import { tenantSettings } from '../db/schema/tenants.js';
 import { newId } from '../lib/ids.js';
 import { createSystemRoles } from '../repositories/rbac.js';
+
+const DEFAULT_STATUS_SETS = [
+  {
+    code: 'attendance_status',
+    name: 'Attendance',
+    items: [
+      { code: 'present', label: 'Present' },
+      { code: 'absent', label: 'Absent' },
+      { code: 'excused', label: 'Excused' },
+    ],
+  },
+  {
+    code: 'availability_status',
+    name: 'Availability',
+    items: [
+      { code: 'available', label: 'Available' },
+      { code: 'unavailable', label: 'Unavailable' },
+      { code: 'injured', label: 'Injured' },
+    ],
+  },
+  {
+    code: 'injury_status',
+    name: 'Injury',
+    items: [
+      { code: 'open', label: 'Open' },
+      { code: 'cleared', label: 'Cleared' },
+    ],
+  },
+] as const;
+
+export async function ensureDefaultStatusOptionSets(tx: DbTx, tenantId: string) {
+  for (const set of DEFAULT_STATUS_SETS) {
+    const [existing] = await tx
+      .select({ id: optionSets.id })
+      .from(optionSets)
+      .where(and(eq(optionSets.tenantId, tenantId), eq(optionSets.code, set.code)))
+      .limit(1);
+    if (existing) continue;
+    const optionSetId = newId();
+    await tx.insert(optionSets).values({
+      id: optionSetId,
+      tenantId,
+      code: set.code,
+      name: set.name,
+    });
+    for (const [index, item] of set.items.entries()) {
+      await tx.insert(optionItems).values({
+        id: newId(),
+        tenantId,
+        optionSetId,
+        code: item.code,
+        label: item.label,
+        sortOrder: index,
+      });
+    }
+  }
+}
 
 const DEFAULTS: Record<string, string[]> = {
   'age-groups': ['U12', 'U14', 'U16', 'U18', 'Senior'],
@@ -73,6 +132,8 @@ export async function provisionTenant(tx: DbTx, tenantId: string, name: string) 
       graceDays: 7,
     },
   ]);
+
+  await ensureDefaultStatusOptionSets(tx, tenantId);
 
   await tx.insert(notificationTemplates).values([
     {

@@ -4,6 +4,7 @@ export class AppError extends Error {
   readonly code: string;
   readonly status: number;
   readonly fields?: Record<string, string>;
+  readonly serverRecord?: Record<string, unknown>;
   readonly expose: boolean;
 
   constructor(input: {
@@ -11,6 +12,7 @@ export class AppError extends Error {
     message: string;
     status: number;
     fields?: Record<string, string>;
+    serverRecord?: Record<string, unknown>;
     expose?: boolean;
   }) {
     super(input.message);
@@ -18,6 +20,7 @@ export class AppError extends Error {
     this.code = input.code;
     this.status = input.status;
     this.fields = input.fields;
+    this.serverRecord = input.serverRecord;
     this.expose = input.expose ?? true;
   }
 
@@ -52,8 +55,11 @@ export const Errors = {
     new AppError({ code: ErrorCode.VALIDATION_FAILED, message, status: 400, fields }),
   notFound: (message = 'Resource not found.') =>
     new AppError({ code: ErrorCode.NOT_FOUND, message, status: 404 }),
-  conflict: (message: string, fields?: Record<string, string>) =>
-    new AppError({ code: ErrorCode.CONFLICT, message, status: 409, fields }),
+  conflict: (message: string, fieldsOrRecord?: Record<string, unknown>) => {
+    const serverRecord = fieldsOrRecord && 'updatedAt' in fieldsOrRecord ? fieldsOrRecord : undefined;
+    const fields = serverRecord ? undefined : (fieldsOrRecord as Record<string, string> | undefined);
+    return new AppError({ code: ErrorCode.CONFLICT, message, status: 409, fields, serverRecord });
+  },
   invalidState: (message: string) =>
     new AppError({ code: ErrorCode.INVALID_STATE_TRANSITION, message, status: 409 }),
   emailNotVerified: (message = 'Verify your email before signing in.') =>

@@ -222,7 +222,7 @@ export const reverseMatchEventSchema = z
 export const upsertAvailabilitySchema = z
   .object({
     id: z.string().uuid().optional(),
-    status: z.string().trim().min(1).max(40),
+    status: z.string().trim().min(1).max(80),
     effectiveOn: z.string().min(8),
     notes: optionalText,
   })
@@ -231,7 +231,7 @@ export const upsertAvailabilitySchema = z
 export const injuryUpdateSchema = z
   .object({
     id: z.string().uuid().optional(),
-    status: z.enum(['open', 'cleared']).optional(),
+    status: z.string().trim().min(1).max(80).optional(),
     notes: optionalText,
     recordedAt: z.string().optional(),
   })

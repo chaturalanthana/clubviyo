@@ -43,6 +43,7 @@ import {
   squadIdsForQuery,
 } from './access.js';
 import { memberships } from '../db/schema/rbac.js';
+import { assertStatusOption } from './status-options.js';
 import { sendMemberWelcomeEmail } from './member-welcome-email.js';
 import { sendSubscriptionPaymentEmail } from './subscription-payment-email.js';
 import { enqueueNotification } from './notifications.js';
@@ -1416,6 +1417,7 @@ export type AttendanceUpsertInput = {
   remarks?: string | null;
   expectedUpdatedAt?: string | null;
   recordedAt?: string | null;
+  allowInactiveStatus?: boolean;
 };
 
 export type AttendanceRecord = typeof trainingAttendance.$inferSelect;
@@ -1444,6 +1446,7 @@ export async function upsertAttendanceRecord(
   if (player.squadId && player.squadId !== session.squadId) {
     throw Errors.validation('Player is not in this squad.', { playerId: 'Not in this squad.' });
   }
+  await assertStatusOption(tx, ctx.tenantId, 'attendance_status', input.status, Boolean(input.allowInactiveStatus));
   const [existing] = await tx
     .select()
     .from(trainingAttendance)
@@ -1575,10 +1578,13 @@ export async function saveInjuryInTx(
   id?: string,
   expectedUpdatedAt?: string | null,
   createIfMissing = false,
+  allowInactiveStatus = false,
 ) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
     const playerId = String(input.playerId);
     await requireClubPlayer(tx, ctx, playerId);
+    const status = (input.status as string) || 'open';
+    await assertStatusOption(tx, ctx.tenantId, 'injury_status', status, allowInactiveStatus);
     const payload = {
       playerId,
       injuryTypeId: (input.injuryTypeId as string) || null,
@@ -1586,7 +1592,7 @@ export async function saveInjuryInTx(
       severity: (input.severity as string) || 'minor',
       expectedReturnOn: (input.expectedReturnOn as string) || null,
       notes: (input.notes as string) || null,
-      status: (input.status as string) || 'open',
+      status,
       updatedAt: new Date(),
     };
     if (id) {
