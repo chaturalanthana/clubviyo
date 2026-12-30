@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { IconCircleX, IconTrophy } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ListResponse } from '@cluberp/shared';
 import {
@@ -17,7 +16,9 @@ import {
   feedback,
 } from '@cluberp/ui';
 import { api, ApiClientError } from '../api.js';
+import { PlayerPhoto } from '../components/player-photo.js';
 import { WinCelebrationOverlay } from '../components/win-celebration.js';
+import { MatchSetupModal } from './match-setup-modal.js';
 import { itemsAsList } from '../list-response.js';
 import { ACTION_COLUMN_BASE, EditActionButton, OpenActionButton, ResultActionButton, RowActions } from '../row-actions.js';
 import { useListPaging } from '../use-list-paging.js';
@@ -32,6 +33,8 @@ type Player = {
   dateOfBirth?: string | null;
   phone?: string | null;
   email?: string | null;
+  hasPhoto?: boolean;
+  jerseyNumber?: string | null;
 };
 
 type Squad = {
@@ -150,6 +153,15 @@ export function PlayersPage() {
         onLimitChange={setLimit}
         onRowClick={(row) => navigate(`/rugby/players/${row.code}/edit`)}
         columns={[
+          {
+            id: 'photo',
+            header: 'Photo',
+            className: 'w-16',
+            headerClassName: 'w-16',
+            cell: (row) => (
+              <PlayerPhoto playerId={row.id} hasPhoto={row.hasPhoto} alt={`${row.firstName} ${row.lastName}`} />
+            ),
+          },
           { id: 'code', header: 'Code', className: 'w-32 whitespace-nowrap', headerClassName: 'w-32', cell: (row) => row.code },
           {
             id: 'name',
@@ -219,6 +231,12 @@ export function PlayerProfilePage() {
   return (
     <div className="space-y-4">
       <PageHeader title={`${player.firstName} ${player.lastName}`} description={player.code} />
+      <PlayerPhoto
+        playerId={player.id}
+        hasPhoto={Boolean((player as Player & { photoData?: string | null; hasPhoto?: boolean }).photoData) || Boolean((player as Player).hasPhoto)}
+        alt={`${player.firstName} ${player.lastName}`}
+        className="h-24 w-24"
+      />
       <p>Matches: {player.matches.length}</p>
       <p>Attendance records: {player.attendance.length}</p>
       <p>Injuries: {player.injuries.length}</p>
@@ -470,8 +488,9 @@ export function FixturesPage() {
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Fixture | null>(null);
   const [resultFor, setResultFor] = useState<Fixture | null>(null);
-  const [_homeScore, setHomeScore] = useState('0');
-  const [_awayScore, setAwayScore] = useState('0');
+  const [setupFor, setSetupFor] = useState<Fixture | null>(null);
+  const [homeScore, setHomeScore] = useState('0');
+  const [awayScore, setAwayScore] = useState('0');
   const [form, setForm] = useState({
     homeAway: 'home',
     kickoffAt: '',
@@ -556,13 +575,10 @@ export function FixturesPage() {
     },
   });
   const saveResult = useMutation({
-    mutationFn: (outcome: 'win' | 'lost') => {
-      const isHome = resultFor!.homeAway === 'home';
-      const homeScore = outcome === 'win' ? (isHome ? 1 : 0) : isHome ? 0 : 1;
-      const awayScore = outcome === 'win' ? (isHome ? 0 : 1) : isHome ? 1 : 0;
+    mutationFn: () => {
       return api(`/v1/fixtures/${resultFor!.id}/result`, {
         method: 'POST',
-        body: JSON.stringify({ homeScore, awayScore }),
+        body: JSON.stringify({ homeScore: Number(homeScore), awayScore: Number(awayScore) }),
       });
     },
     onSuccess: () => {
@@ -618,10 +634,10 @@ export function FixturesPage() {
               if (!row.result) return '—';
               const ourScore = row.homeAway === 'home' ? row.result.homeScore : row.result.awayScore;
               const oppScore = row.homeAway === 'home' ? row.result.awayScore : row.result.homeScore;
-              const won = ourScore >= oppScore;
+              const won = ourScore > oppScore;
               return (
                 <span className={`text-lg font-bold ${won ? 'text-[var(--color-success)]' : 'text-[var(--color-danger)]'}`}>
-                  {won ? 'Win' : 'Lost'}
+                  {ourScore}–{oppScore}
                 </span>
               );
             },
@@ -642,6 +658,10 @@ export function FixturesPage() {
                     });
                     setOpen(true);
                   }}
+                />
+                <OpenActionButton
+                  label="Match squad"
+                  onClick={() => setSetupFor(row)}
                 />
                 <ResultActionButton
                   onClick={() => {
@@ -837,30 +857,39 @@ export function FixturesPage() {
         </form>
       </Modal>
       <Modal open={Boolean(resultFor)} title="Record result" onOpenChange={(next) => !next && setResultFor(null)}>
-        <div className="grid grid-cols-2 gap-4 pt-2">
-          <button
-            type="button"
-            disabled={saveResult.isPending}
-            onClick={() => {
-              setCelebrateWin(true);
-              saveResult.mutate('win');
-            }}
-            className="flex h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-[var(--color-success)]/30 bg-[var(--color-success)]/10 text-xl font-bold text-[var(--color-success)] transition-colors hover:border-[var(--color-success)] hover:bg-[var(--color-success)] hover:text-white disabled:opacity-50"
-          >
-            <IconTrophy size={30} stroke={1.9} />
-            <span>Win</span>
-          </button>
-          <button
-            type="button"
-            disabled={saveResult.isPending}
-            onClick={() => saveResult.mutate('lost')}
-            className="flex h-28 flex-col items-center justify-center gap-2 rounded-xl border-2 border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 text-xl font-bold text-[var(--color-danger)] transition-colors hover:border-[var(--color-danger)] hover:bg-[var(--color-danger)] hover:text-white disabled:opacity-50"
-          >
-            <IconCircleX size={30} stroke={1.9} />
-            <span>Lost</span>
-          </button>
-        </div>
+        <form
+          className="space-y-4 pt-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const isHome = resultFor!.homeAway === 'home';
+            const ourScore = isHome ? Number(homeScore) : Number(awayScore);
+            const oppScore = isHome ? Number(awayScore) : Number(homeScore);
+            if (ourScore > oppScore) setCelebrateWin(true);
+            saveResult.mutate();
+          }}
+        >
+          <p className="text-sm text-[var(--color-muted)]">
+            Enter the actual score. Saving a result no longer replaces an existing score with 1–0.
+          </p>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Home score" htmlFor="home-score" required>
+              <TextInput id="home-score" type="number" min={0} value={homeScore} onChange={(e) => setHomeScore(e.target.value)} />
+            </FormField>
+            <FormField label="Away score" htmlFor="away-score" required>
+              <TextInput id="away-score" type="number" min={0} value={awayScore} onChange={(e) => setAwayScore(e.target.value)} />
+            </FormField>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setResultFor(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={saveResult.isPending}>
+              Save result
+            </Button>
+          </div>
+        </form>
       </Modal>
+      <MatchSetupModal fixture={setupFor} onClose={() => setSetupFor(null)} />
       <WinCelebrationOverlay active={celebrateWin} onDone={() => setCelebrateWin(false)} />
     </div>
   );

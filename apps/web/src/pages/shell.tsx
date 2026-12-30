@@ -130,6 +130,18 @@ function buildModules(sportLabel: string): NavModule[] {
         ],
       },
       {
+        label: 'Performance',
+        showLabel: true,
+        items: [
+          { to: '/config/sports', label: 'Sports', permission: 'config.view', icon: icons.sparkle },
+          { to: '/config/measurement-units', label: 'Units', permission: 'config.view', icon: icons.activity },
+          { to: '/config/option-sets', label: 'Option sets', permission: 'config.view', icon: icons.clipboard },
+          { to: '/config/parameters', label: 'Parameters', permission: 'config.view', icon: icons.activity },
+          { to: '/config/templates', label: 'Templates', permission: 'config.view', icon: icons.file },
+          { to: '/config/performance-targets', label: 'Targets', permission: 'config.view', icon: icons.sparkle },
+        ],
+      },
+      {
         label: 'Finance',
         showLabel: true,
         items: [
