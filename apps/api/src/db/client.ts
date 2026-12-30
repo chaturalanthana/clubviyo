@@ -29,8 +29,10 @@ export function getDb(): Database {
 
 export async function closeDb(): Promise<void> {
   if (pool) {
-    await pool.end();
+    const current = pool;
     pool = undefined;
     db = undefined;
+    current.on('error', () => undefined);
+    await current.end();
   }
 }

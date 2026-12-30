@@ -10,11 +10,12 @@ import { correlationMiddleware } from './middleware/correlation.js';
 import { errorHandler } from './middleware/error-handler.js';
 import { authenticate } from './middleware/authenticate.js';
 import { resolveTenant } from './middleware/tenant.js';
-import { requirePermission } from './middleware/authorize.js';
+import { requireAnyPermission, requirePermission } from './middleware/authorize.js';
 import { idOrCodeParamSchema, routeParam, uuidIdParamSchema, validateBody, validateParams } from './middleware/validate.js';
 import { authRouter } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
 import { platformRouter } from './routes/platform.js';
+import { registerPerformanceRoutes } from './routes/performance.js';
 import {
   assignSubscriptionSchema,
   attendanceSchema,
@@ -157,8 +158,21 @@ export function createApp() {
     },
   );
 
+  const coachingRegistries = new Set([
+    'age-groups',
+    'player-positions',
+    'competitions',
+    'venues',
+    'opposition-teams',
+    'staff-roles',
+    'injury-types',
+  ]);
+
   for (const registry of NAMED_REGISTRIES) {
-    tenant.get(`/${registry.key}`, requirePermission('config.view'), async (req, res, next) => {
+    const readRegistry = coachingRegistries.has(registry.key)
+      ? requireAnyPermission('config.view', 'players.view', 'squads.view', 'training.view', 'fixtures.view', 'performance.view')
+      : requirePermission('config.view');
+    tenant.get(`/${registry.key}`, readRegistry, async (req, res, next) => {
       try {
         res.json(await club.listNamed(req.tenant!, registry.key, req.query as Record<string, unknown>));
       } catch (error) {
@@ -315,6 +329,8 @@ export function createApp() {
       }
     },
   );
+
+  registerPerformanceRoutes(tenant);
 
   tenant.get('/players', requirePermission('players.view'), async (req, res, next) => {
     try {

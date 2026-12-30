@@ -24,4 +24,16 @@ describe('catalogKeysForRole', () => {
     expect(catalogKeysForRole('auditor')).toContain('medical.view');
     expect(catalogKeysForRole('auditor')).not.toContain('medical.edit');
   });
+
+  it('includes performance keys in the catalog', () => {
+    expect(catalogKeysForRole('admin')).toEqual(
+      expect.arrayContaining(['performance.view', 'performance.create', 'performance.edit', 'performance.administer']),
+    );
+    expect(catalogKeysForRole('editor')).toEqual(
+      expect.arrayContaining(['performance.view', 'performance.create', 'performance.edit']),
+    );
+    expect(catalogKeysForRole('editor')).not.toContain('performance.administer');
+    expect(catalogKeysForRole('auditor')).toContain('performance.view');
+    expect(catalogKeysForRole('auditor')).not.toContain('performance.create');
+  });
 });

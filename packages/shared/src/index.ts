@@ -8,3 +8,4 @@ export * from './users.js';
 export * from './platform.js';
 export * from './currency.js';
 export * from './domain.js';
+export * from './performance.js';

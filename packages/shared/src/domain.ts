@@ -30,6 +30,7 @@ export const playerSchema = z.object({
   dateOfBirth: z.string().nullable().optional(),
   positionId: z.string().uuid().nullable().optional(),
   squadId: z.string().uuid().nullable().optional(),
+  jerseyNumber: z.string().trim().max(8).nullable().optional(),
   heightCm: z.coerce.number().int().min(50).max(250).nullable().optional(),
   weightKg: z.coerce.number().min(20).max(250).nullable().optional(),
   medicalNotes: optionalText,
@@ -48,6 +49,7 @@ export const squadSchema = z.object({
   name: z.string().trim().min(1).max(120),
   ageGroupId: z.string().uuid().nullable().optional(),
   seasonId: z.string().uuid().nullable().optional(),
+  sportId: z.string().uuid().nullable().optional(),
   status: recordStatusSchema.optional(),
 });
 
@@ -71,6 +73,7 @@ export const fixtureSchema = z.object({
   venueId: z.string().uuid().nullable().optional(),
   homeAway: z.enum(['home', 'away']),
   kickoffAt: z.string().min(8),
+  period: z.string().trim().max(40).nullable().optional(),
   status: z.enum(['scheduled', 'played', 'cancelled']).optional(),
 });
 
