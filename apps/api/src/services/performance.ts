@@ -351,6 +351,7 @@ export async function getPlayerPerformance(ctx: TenantContext, idOrCode: string)
         effectiveOn: row.effectiveOn,
         notes: row.notes,
         recordedAt: row.recordedAt.toISOString(),
+        updatedAt: row.updatedAt.toISOString(),
       })),
       injuries: injuryRows,
       injuryUpdates: updates,
@@ -677,7 +678,15 @@ export async function upsertAvailabilityInTx(
           input.expectedUpdatedAt &&
           existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()
         ) {
-          throw Errors.conflict('Availability was updated by another coach.');
+          throw Errors.conflict('Availability was updated by another coach.', {
+            id: existing.id,
+            playerId: existing.playerId,
+            status: existing.status,
+            effectiveOn: existing.effectiveOn,
+            notes: existing.notes,
+            recordedAt: existing.recordedAt.toISOString(),
+            updatedAt: existing.updatedAt.toISOString(),
+          });
         }
         const [row] = await tx
           .update(playerAvailability)
@@ -701,7 +710,15 @@ export async function upsertAvailabilityInTx(
         .orderBy(desc(playerAvailability.effectiveOn), desc(playerAvailability.recordedAt))
         .limit(1);
       if (latest && latest.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()) {
-        throw Errors.conflict('Availability was updated by another coach.');
+        throw Errors.conflict('Availability was updated by another coach.', {
+          id: latest.id,
+          playerId: latest.playerId,
+          status: latest.status,
+          effectiveOn: latest.effectiveOn,
+          notes: latest.notes,
+          recordedAt: latest.recordedAt.toISOString(),
+          updatedAt: latest.updatedAt.toISOString(),
+        });
       }
     }
     const id = input.id ?? newId();

@@ -90,6 +90,8 @@ if (!existingTenant) {
 } else {
   await withTransaction(async (tx) => {
     await seedPerformanceExamples(tx, existingTenant.id);
+    const { ensureDefaultStatusOptionSets } = await import('../services/provision.js');
+    await ensureDefaultStatusOptionSets(tx, existingTenant.id);
   });
 }
 

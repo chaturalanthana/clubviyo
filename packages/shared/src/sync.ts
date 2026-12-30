@@ -18,7 +18,7 @@ export const attendanceUpsertPayloadSchema = z
   .object({
     sessionId: z.string().uuid(),
     playerId: z.string().uuid(),
-    status: z.string().trim().min(1).max(40),
+    status: z.enum(['present', 'absent', 'excused']),
     remarks: optionalText,
     expectedUpdatedAt: z.string().nullable().optional(),
   })

@@ -1,5 +1,6 @@
 import { createServer, type Server } from 'node:http';
 import argon2 from 'argon2';
+import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startEmbeddedPostgres, type EmbeddedHandle } from '@cluberp/database-infra';
 import { TENANT_HEADER } from '@cluberp/shared';
@@ -200,7 +201,7 @@ describe('backend sync', () => {
         tx(
           'attendance.upsert',
           { sessionId: clubA.sessionAId, playerId: clubA.playerAId, status: 'excused' },
-          { squadId: clubA.squadAId, occurredAt: '2026-12-30T10:00:00.000Z' },
+          { squadId: clubA.squadAId, occurredAt: new Date(Date.now() + 60_000).toISOString() },
         ),
       ],
     });
@@ -404,6 +405,163 @@ describe('backend sync', () => {
       ],
     });
     expect(((blocked.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('rejected');
+  });
+
+  it('does not miss config or squad rows committed by a transaction left open across a pull', async () => {
+    const sport = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sports', {
+      name: 'Open Tx Sport',
+      code: 'open_tx_sport',
+    });
+    expect(sport.status).toBe(201);
+    const sportId = String(sport.json?.id);
+
+    const configBefore = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/sync/config');
+    const squadBefore = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/sync/squads/${clubA.squadAId}`);
+    expect(configBefore.status).toBe(200);
+    expect(squadBefore.status).toBe(200);
+
+    const client = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await client.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `UPDATE sports SET name = 'Open Tx Sport Renamed', updated_at = now() - interval '5 seconds' WHERE id = $1`,
+        [sportId],
+      );
+      await client.query(
+        `UPDATE players SET first_name = 'OpenTx', updated_at = now() - interval '5 seconds' WHERE id = $1`,
+        [clubA.playerAId],
+      );
+
+      const configPull = api(
+        clubA.adminToken,
+        clubA.tenantId,
+        'GET',
+        `/v1/sync/config?since=${encodeURIComponent(String(configBefore.json?.nextCursor))}`,
+      );
+      const squadPull = api(
+        clubA.adminToken,
+        clubA.tenantId,
+        'GET',
+        `/v1/sync/squads/${clubA.squadAId}?since=${encodeURIComponent(String(squadBefore.json?.nextCursor))}`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await client.query('COMMIT');
+
+      const configDuring = await configPull;
+      const squadDuring = await squadPull;
+      expect(configDuring.status).toBe(200);
+      expect(squadDuring.status).toBe(200);
+
+      const configAfter = await api(
+        clubA.adminToken,
+        clubA.tenantId,
+        'GET',
+        `/v1/sync/config?since=${encodeURIComponent(String(configDuring.json?.nextCursor))}`,
+      );
+      const squadAfter = await api(
+        clubA.adminToken,
+        clubA.tenantId,
+        'GET',
+        `/v1/sync/squads/${clubA.squadAId}?since=${encodeURIComponent(String(squadDuring.json?.nextCursor))}`,
+      );
+
+      const sportNames = [
+        ...(((configDuring.json?.sports as { upserts: Array<{ id: string; name: string }> })?.upserts ?? [])),
+        ...(((configAfter.json?.sports as { upserts: Array<{ id: string; name: string }> })?.upserts ?? [])),
+      ]
+        .filter((row) => row.id === sportId)
+        .map((row) => row.name);
+      const playerNames = [
+        ...(((squadDuring.json?.players as { upserts: Array<{ id: string; firstName: string }> })?.upserts ?? [])),
+        ...(((squadAfter.json?.players as { upserts: Array<{ id: string; firstName: string }> })?.upserts ?? [])),
+      ]
+        .filter((row) => row.id === clubA.playerAId)
+        .map((row) => row.firstName);
+
+      expect(sportNames).toContain('Open Tx Sport Renamed');
+      expect(playerNames).toContain('OpenTx');
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      await client.end();
+    }
+  });
+
+  it('gives a provisioned club default attendance, availability, and injury statuses', async () => {
+    const config = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/sync/config');
+    expect(config.status).toBe(200);
+    const sets = ((config.json?.optionSets as { upserts: Array<{ code: string; items: Array<{ code: string }> }> })
+      ?.upserts ?? []) as Array<{ code: string; items: Array<{ code: string }> }>;
+    const codes = (code: string) => sets.find((row) => row.code === code)?.items.map((item) => item.code) ?? [];
+    expect(codes('attendance_status')).toEqual(['present', 'absent', 'excused']);
+    expect(codes('availability_status')).toEqual(['available', 'unavailable', 'injured']);
+    expect(codes('injury_status')).toEqual(['open', 'cleared']);
+
+    const rejectedPut = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionAId}/attendance`, {
+      records: [{ playerId: clubA.playerCId, status: 'late' }],
+    });
+    expect(rejectedPut.status).toBe(400);
+    const rejectedSync = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx('attendance.upsert', { sessionId: clubA.sessionAId, playerId: clubA.playerCId, status: 'late' }),
+      ],
+    });
+    expect(((rejectedSync.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('rejected');
+
+    const acceptedPut = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionBId}/attendance`, {
+      records: [{ playerId: clubA.playerBId, status: 'excused' }],
+    });
+    expect(acceptedPut.status).toBe(200);
+    const acceptedSync = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx(
+          'attendance.upsert',
+          { sessionId: clubA.sessionBId, playerId: clubA.playerBId, status: 'absent' },
+          { occurredAt: new Date(Date.now() + 60_000).toISOString() },
+        ),
+      ],
+    });
+    expect(((acceptedSync.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('applied');
+  });
+
+  it('returns availability conflict details and updatedAt on player performance', async () => {
+    const created = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx('availability.upsert', {
+          playerId: clubA.playerCId,
+          status: 'available',
+          effectiveOn: '2026-12-30',
+        }),
+      ],
+    });
+    const createdResult = ((created.json?.results ?? []) as Array<{ status: string; serverId: string }>)[0]!;
+    expect(createdResult.status).toBe('applied');
+
+    const performance = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/players/${clubA.playerCId}/performance`);
+    expect(performance.status).toBe(200);
+    const availability = (performance.json?.availability ?? []) as Array<{ id: string; updatedAt?: string }>;
+    const row = availability.find((item) => item.id === createdResult.serverId);
+    expect(row?.updatedAt).toEqual(expect.any(String));
+
+    const conflict = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
+      transactions: [
+        tx('availability.upsert', {
+          id: createdResult.serverId,
+          playerId: clubA.playerCId,
+          status: 'injured',
+          effectiveOn: '2026-12-30',
+          expectedUpdatedAt: '2020-01-01T00:00:00.000Z',
+        }),
+      ],
+    });
+    const conflictResult = ((conflict.json?.results ?? []) as Array<{
+      status: string;
+      conflict?: { serverRecord: { id?: string; status?: string; updatedAt?: string } };
+    }>)[0]!;
+    expect(conflictResult.status).toBe('conflict');
+    expect(conflictResult.conflict?.serverRecord.id).toBe(createdResult.serverId);
+    expect(conflictResult.conflict?.serverRecord.status).toBe('available');
+    expect(conflictResult.conflict?.serverRecord.updatedAt).toEqual(expect.any(String));
   });
 });
 

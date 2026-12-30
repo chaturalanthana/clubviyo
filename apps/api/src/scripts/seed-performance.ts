@@ -39,28 +39,8 @@ export async function seedPerformanceExamples(tx: DbTx, tenantId: string) {
     await tx.insert(measurementUnits).values({ id, tenantId, ...unit });
   }
 
-  const availabilitySetId = newId();
-  await tx.insert(optionSets).values({
-    id: availabilitySetId,
-    tenantId,
-    code: 'availability_status',
-    name: 'Availability',
-  });
-  const availabilityItems = [
-    { code: 'available', label: 'Available' },
-    { code: 'unavailable', label: 'Unavailable' },
-    { code: 'injured', label: 'Injured' },
-  ];
-  for (const [index, item] of availabilityItems.entries()) {
-    await tx.insert(optionItems).values({
-      id: newId(),
-      tenantId,
-      optionSetId: availabilitySetId,
-      code: item.code,
-      label: item.label,
-      sortOrder: index,
-    });
-  }
+  const { ensureDefaultStatusOptionSets } = await import('../services/provision.js');
+  await ensureDefaultStatusOptionSets(tx, tenantId);
 
   const ratingSetId = newId();
   await tx.insert(optionSets).values({

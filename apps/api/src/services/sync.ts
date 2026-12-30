@@ -63,6 +63,10 @@ function iso(value: Date | string | null | undefined): string | null {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+async function lockTenantSync(tx: DbTx, tenantId: string) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${tenantId}::text, 360360))`);
+}
+
 function parseSince(since: string | undefined): Date | null {
   if (!since) return null;
   const parsed = new Date(since);
@@ -84,6 +88,7 @@ function collection<T extends { id: string }>(rows: T[], upserts: T[]): Collecti
 export async function pullConfig(ctx: TenantContext, sinceRaw: string | undefined) {
   const since = parseSince(sinceRaw);
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await lockTenantSync(tx, ctx.tenantId);
     const sportRows = await tx.select().from(sports).where(eq(sports.tenantId, ctx.tenantId));
     const unitRows = await tx.select().from(measurementUnits).where(eq(measurementUnits.tenantId, ctx.tenantId));
     const setRows = await tx.select().from(optionSets).where(eq(optionSets.tenantId, ctx.tenantId));
@@ -221,6 +226,7 @@ export async function pullConfig(ctx: TenantContext, sinceRaw: string | undefine
 export async function pullSquad(ctx: TenantContext, squadId: string, sinceRaw: string | undefined) {
   const since = parseSince(sinceRaw);
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    await lockTenantSync(tx, ctx.tenantId);
     const [squad] = await tx
       .select()
       .from(squads)
@@ -595,7 +601,7 @@ function resultFromError(clientTransactionId: string, error: unknown): SyncResul
       return {
         clientTransactionId,
         status: 'conflict',
-        conflict: { reason: error.message, serverRecord: {} },
+        conflict: { reason: error.message, serverRecord: error.serverRecord ?? {} },
       };
     }
     return {
