@@ -328,6 +328,27 @@ export const playerAvailability = pgTable(
   (table) => [index('player_availability_player_idx').on(table.tenantId, table.playerId, table.effectiveOn)],
 );
 
+export const clientTransactions = pgTable(
+  'client_transactions',
+  {
+    id: uuid('id').primaryKey(),
+    tenantId: uuid('tenant_id')
+      .notNull()
+      .references(() => tenants.id),
+    clientTransactionId: uuid('client_transaction_id').notNull(),
+    userId: uuid('user_id').references(() => users.id),
+    type: text('type').notNull(),
+    status: text('status').notNull(),
+    result: jsonb('result').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('client_transactions_tenant_client_id_unique').on(table.tenantId, table.clientTransactionId),
+    index('client_transactions_tenant_created_idx').on(table.tenantId, table.createdAt),
+  ],
+);
+
 export const injuryUpdates = pgTable(
   'injury_updates',
   {

@@ -16,6 +16,7 @@ import { authRouter } from './routes/auth.js';
 import { healthRouter } from './routes/health.js';
 import { platformRouter } from './routes/platform.js';
 import { registerPerformanceRoutes } from './routes/performance.js';
+import { registerSyncRoutes } from './routes/sync.js';
 import {
   assignSubscriptionSchema,
   attendanceSchema,
@@ -331,6 +332,7 @@ export function createApp() {
   );
 
   registerPerformanceRoutes(tenant);
+  registerSyncRoutes(tenant);
 
   tenant.get('/players', requirePermission('players.view'), async (req, res, next) => {
     try {
@@ -494,7 +496,18 @@ export function createApp() {
     validateBody(attendanceSchema),
     async (req, res, next) => {
       try {
-        res.json(await club.saveAttendance(req.tenant!, routeParam(req.params.id), req.body.records));
+        res.json(
+          await club.saveAttendance(
+            req.tenant!,
+            routeParam(req.params.id),
+            req.body.records as Array<{
+              playerId: string;
+              status: string;
+              remarks?: string | null;
+              expectedUpdatedAt?: string | null;
+            }>,
+          ),
+        );
       } catch (error) {
         next(error);
       }

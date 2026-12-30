@@ -109,6 +109,8 @@ export const attendanceSchema = z.object({
     z.object({
       playerId: z.string().uuid(),
       status: z.enum(['present', 'absent', 'excused']),
+      remarks: z.string().trim().max(500).nullable().optional(),
+      expectedUpdatedAt: z.string().nullable().optional(),
     }),
   ),
 });

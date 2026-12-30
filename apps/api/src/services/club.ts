@@ -1408,24 +1408,128 @@ export async function saveTraining(ctx: TenantContext, input: Record<string, unk
   });
 }
 
+export type AttendanceUpsertInput = {
+  playerId: string;
+  status: string;
+  remarks?: string | null;
+  expectedUpdatedAt?: string | null;
+  recordedAt?: string | null;
+};
+
+export type AttendanceRecord = typeof trainingAttendance.$inferSelect;
+
+function attendanceSnapshot(row: AttendanceRecord) {
+  return {
+    id: row.id,
+    sessionId: row.sessionId,
+    playerId: row.playerId,
+    status: row.status,
+    remarks: row.remarks,
+    recordedBy: row.recordedBy,
+    recordedAt: row.recordedAt ? row.recordedAt.toISOString() : null,
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export async function upsertAttendanceRecord(
+  tx: DbTx,
+  ctx: TenantContext,
+  sessionId: string,
+  input: AttendanceUpsertInput,
+): Promise<{ outcome: 'applied' | 'conflict'; record: AttendanceRecord; reason?: string }> {
+  const session = await requireClubSession(tx, ctx, sessionId);
+  const player = await requireClubPlayer(tx, ctx, input.playerId);
+  if (player.squadId && player.squadId !== session.squadId) {
+    throw Errors.validation('Player is not in this squad.', { playerId: 'Not in this squad.' });
+  }
+  const [existing] = await tx
+    .select()
+    .from(trainingAttendance)
+    .where(
+      and(
+        eq(trainingAttendance.sessionId, sessionId),
+        eq(trainingAttendance.playerId, player.id),
+        eq(trainingAttendance.tenantId, ctx.tenantId),
+      ),
+    )
+    .limit(1);
+  const remarks = input.remarks === undefined ? (existing?.remarks ?? null) : input.remarks;
+  if (existing) {
+    const sameValue = existing.status === input.status && (existing.remarks ?? null) === (remarks ?? null);
+    if (sameValue) return { outcome: 'applied', record: existing };
+    if (input.expectedUpdatedAt) {
+      if (existing.updatedAt.toISOString() !== new Date(input.expectedUpdatedAt).toISOString()) {
+        return {
+          outcome: 'conflict',
+          record: existing,
+          reason: 'Attendance was updated by another coach.',
+        };
+      }
+    } else if (input.recordedAt && existing.updatedAt.getTime() > new Date(input.recordedAt).getTime()) {
+      return {
+        outcome: 'conflict',
+        record: existing,
+        reason: 'Attendance was updated by another coach.',
+      };
+    }
+    const now = new Date();
+    const [updated] = await tx
+      .update(trainingAttendance)
+      .set({
+        status: input.status,
+        remarks: remarks ?? null,
+        recordedBy: ctx.userId,
+        recordedAt: input.recordedAt ? new Date(input.recordedAt) : now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(trainingAttendance.sessionId, sessionId),
+          eq(trainingAttendance.playerId, player.id),
+          eq(trainingAttendance.tenantId, ctx.tenantId),
+        ),
+      )
+      .returning();
+    return { outcome: 'applied', record: updated! };
+  }
+  const now = new Date();
+  const [created] = await tx
+    .insert(trainingAttendance)
+    .values({
+      id: newId(),
+      tenantId: ctx.tenantId,
+      sessionId,
+      playerId: player.id,
+      status: input.status,
+      remarks: remarks ?? null,
+      recordedBy: ctx.userId,
+      recordedAt: input.recordedAt ? new Date(input.recordedAt) : now,
+      updatedAt: now,
+    })
+    .returning();
+  return { outcome: 'applied', record: created! };
+}
+
 export async function saveAttendance(
   ctx: TenantContext,
   sessionId: string,
-  records: Array<{ playerId: string; status: string }>,
+  records: Array<{ playerId: string; status: string; remarks?: string | null; expectedUpdatedAt?: string | null }>,
 ) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     await requireClubSession(tx, ctx, sessionId);
-    await tx
-      .delete(trainingAttendance)
-      .where(and(eq(trainingAttendance.sessionId, sessionId), eq(trainingAttendance.tenantId, ctx.tenantId)));
+    const conflicts = [];
     for (const record of records) {
-      await requireClubPlayer(tx, ctx, record.playerId);
-      await tx.insert(trainingAttendance).values({
-        tenantId: ctx.tenantId,
-        sessionId,
-        playerId: record.playerId,
-        status: record.status,
-      });
+      const result = await upsertAttendanceRecord(tx, ctx, sessionId, record);
+      if (result.outcome === 'conflict') {
+        conflicts.push({
+          playerId: record.playerId,
+          reason: result.reason,
+          serverRecord: attendanceSnapshot(result.record),
+        });
+      }
+    }
+    if (conflicts.length) {
+      throw Errors.conflict('Attendance was updated by another coach.');
     }
     return { ok: true };
   });
@@ -1459,7 +1563,18 @@ export async function listInjuries(ctx: TenantContext) {
 
 export async function saveInjury(ctx: TenantContext, input: Record<string, unknown>, id?: string) {
   if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
+  return withTenantTransaction(ctx.tenantId, (tx) => saveInjuryInTx(tx, ctx, input, id, undefined, false));
+}
+
+export async function saveInjuryInTx(
+  tx: DbTx,
+  ctx: TenantContext,
+  input: Record<string, unknown>,
+  id?: string,
+  expectedUpdatedAt?: string | null,
+  createIfMissing = false,
+) {
+  if (!canEditMedical(ctx)) throw Errors.forbidden('Missing permission medical.edit.');
     const playerId = String(input.playerId);
     await requireClubPlayer(tx, ctx, playerId);
     const payload = {
@@ -1478,19 +1593,25 @@ export async function saveInjury(ctx: TenantContext, input: Record<string, unkno
         .from(injuries)
         .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
         .limit(1);
-      if (!existing) throw Errors.notFound();
-      await requireClubPlayer(tx, ctx, existing.playerId);
-      const [row] = await tx
-        .update(injuries)
-        .set(payload)
-        .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
-        .returning();
-      if (!row) throw Errors.notFound();
-      return row;
+      if (existing) {
+        await requireClubPlayer(tx, ctx, existing.playerId);
+        if (expectedUpdatedAt && existing.updatedAt.toISOString() !== new Date(expectedUpdatedAt).toISOString()) {
+          throw Errors.conflict('Injury was updated by another user.');
+        }
+        const [row] = await tx
+          .update(injuries)
+          .set(payload)
+          .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
+          .returning();
+        if (!row) throw Errors.notFound();
+        return row;
+      }
+      if (!createIfMissing) throw Errors.notFound();
+      const [created] = await tx.insert(injuries).values({ id, tenantId: ctx.tenantId, ...payload }).returning();
+      return created;
     }
     const [row] = await tx.insert(injuries).values({ id: newId(), tenantId: ctx.tenantId, ...payload }).returning();
     return row;
-  });
 }
 
 export async function listIncome(ctx: TenantContext, raw: Record<string, unknown>) {
