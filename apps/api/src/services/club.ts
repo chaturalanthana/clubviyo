@@ -965,6 +965,8 @@ export async function savePlayer(ctx: TenantContext, input: Record<string, unkno
         payload.familyMembers = existing.familyMembers;
       }
       if (input.jerseyNumber === undefined) payload.jerseyNumber = existing.jerseyNumber;
+      if (input.photoData === undefined) payload.photoData = existing.photoData;
+      if (!Array.isArray(input.documents)) payload.documents = existing.documents ?? [];
       const [row] = await tx
         .update(players)
         .set(payload)

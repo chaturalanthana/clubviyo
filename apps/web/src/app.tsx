@@ -29,6 +29,17 @@ import {
 } from './pages/rugby.js';
 import { MemberProfilePage, MembersPage } from './pages/members.js';
 import { PlayerFormPage } from './pages/player-form.js';
+import {
+  MeasurementUnitsPage,
+  OptionSetDetailPage,
+  OptionSetsPage,
+  ParameterFormPage,
+  ParametersPage,
+  PerformanceTargetsPage,
+  SportsPage,
+  TemplateBuilderPage,
+  TemplatesPage,
+} from './pages/performance-config.js';
 import { StaffFormPage } from './pages/staff-form.js';
 import { SquadRosterPage } from './pages/squad-roster.js';
 import { ExpensesPage, IncomePage } from './pages/finance.js';
@@ -121,6 +132,15 @@ export function App() {
               <Route path="config/document-designer" element={<DocumentDesignerPage />} />
               <Route path="config/plans" element={<PlansPage />} />
               <Route path="config/seasons" element={<SeasonsPage />} />
+              <Route path="config/sports" element={<SportsPage />} />
+              <Route path="config/measurement-units" element={<MeasurementUnitsPage />} />
+              <Route path="config/option-sets" element={<OptionSetsPage />} />
+              <Route path="config/option-sets/:id" element={<OptionSetDetailPage />} />
+              <Route path="config/parameters" element={<ParametersPage />} />
+              <Route path="config/parameters/:id" element={<ParameterFormPage />} />
+              <Route path="config/templates" element={<TemplatesPage />} />
+              <Route path="config/templates/:id" element={<TemplateBuilderPage />} />
+              <Route path="config/performance-targets" element={<PerformanceTargetsPage />} />
               <Route path="config/providers" element={<Navigate to="/config/club" replace />} />
               <Route path="config/:key" element={<RegistryPage />} />
             </Route>

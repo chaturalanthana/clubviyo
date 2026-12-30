@@ -29,6 +29,7 @@ export function UserFormPage() {
   const [roleKey, setRoleKey] = useState<RoleKey>('editor');
   const [status, setStatus] = useState<'active' | 'inactive'>('active');
   const [permissions, setPermissions] = useState<string[]>(catalogKeysForRole('editor'));
+  const [squadScope, setSquadScope] = useState<'all' | 'assigned'>('all');
 
   const usersQuery = useQuery({
     queryKey: ['users-all'],
@@ -58,6 +59,7 @@ export function UserFormPage() {
               : 'editor') as RoleKey,
           ),
     );
+    setSquadScope(existingUser.squadScope === 'assigned' ? 'assigned' : 'all');
     setHydratedId(existingUser.id);
   }, [existingUser, hydratedId]);
 
@@ -68,6 +70,7 @@ export function UserFormPage() {
           displayName: displayName.trim(),
           roleKey,
           permissions,
+          squadScope,
         };
         if (password.trim()) body.password = password.trim();
         await api(`/v1/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
@@ -83,6 +86,7 @@ export function UserFormPage() {
             password,
             roleKey,
             permissions,
+            squadScope,
           }),
         });
       }
@@ -233,6 +237,16 @@ export function UserFormPage() {
                         {role.label}
                       </option>
                     ))}
+                  </SelectInput>
+                </FormField>
+                <FormField label="Squad scope" htmlFor="squadScope">
+                  <SelectInput
+                    id="squadScope"
+                    value={squadScope}
+                    onChange={(event) => setSquadScope(event.target.value as 'all' | 'assigned')}
+                  >
+                    <option value="all">All squads</option>
+                    <option value="assigned">Assigned squads only</option>
                   </SelectInput>
                 </FormField>
                 {isEdit ? (

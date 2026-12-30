@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ListResponse, NamedRecord, PlayerDocument } from '@cluberp/shared';
+import type { ListResponse, NamedRecord, PlayerDocument, UserListItem } from '@cluberp/shared';
 import { Button, FormField, SelectInput, TextInput, feedback } from '@cluberp/ui';
 import { api, ApiClientError } from '../api.js';
 import { DocumentUploadPanel } from '../components/document-upload-panel.js';
@@ -16,6 +16,7 @@ type StaffRow = {
   email: string | null;
   status: 'active' | 'inactive';
   squadIds: string[];
+  userId?: string | null;
   documents?: PlayerDocument[];
 };
 
@@ -61,6 +62,7 @@ export function StaffFormPage() {
     phone: '',
     email: '',
     status: 'active' as 'active' | 'inactive',
+    userId: '',
     documents: [] as PlayerDocument[],
   });
 
@@ -80,6 +82,11 @@ export function StaffFormPage() {
     queryFn: () => api<{ items: Squad[] }>('/v1/squads'),
   });
 
+  const usersQuery = useQuery({
+    queryKey: ['users-staff-link'],
+    queryFn: () => api<ListResponse<UserListItem>>('/v1/users?limit=100&offset=0'),
+  });
+
   useEffect(() => {
     const s = staffQuery.data;
     if (!s || hydratedId === s.id) return;
@@ -91,6 +98,7 @@ export function StaffFormPage() {
       phone: s.phone ?? '',
       email: s.email ?? '',
       status: s.status === 'inactive' ? 'inactive' : 'active',
+      userId: s.userId ?? '',
       documents: Array.isArray(s.documents) ? s.documents : [],
     });
     setHydratedId(s.id);
@@ -108,6 +116,7 @@ export function StaffFormPage() {
           email: form.email.trim() || null,
           status: form.status,
           squadIds: form.squadId ? [form.squadId] : [],
+          userId: form.userId || null,
           documents: form.documents,
         }),
       }),
@@ -332,7 +341,24 @@ export function StaffFormPage() {
                     onChange={(e) => setForm({ ...form, email: e.target.value })}
                   />
                 </FormField>
+                <FormField label="Login account" htmlFor="s-user">
+                  <SelectInput
+                    id="s-user"
+                    value={form.userId}
+                    onChange={(e) => setForm({ ...form, userId: e.target.value })}
+                  >
+                    <option value="">Not linked</option>
+                    {(usersQuery.data?.items ?? []).map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.displayName} ({user.email})
+                      </option>
+                    ))}
+                  </SelectInput>
+                </FormField>
               </div>
+              <p className="text-sm text-[var(--color-muted)]">
+                Link this staff record to a login so assigned squad scope can see the squads chosen above.
+              </p>
 
               <div className="flex justify-end border-t border-[var(--color-line)] pt-4">
                 <Button type="button" variant="secondary" onClick={() => setSection('documents')}>

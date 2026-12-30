@@ -164,6 +164,28 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
 }
 
+export async function apiBlob(path: string): Promise<Blob> {
+  const headers = new Headers({ Accept: '*/*' });
+  const token = getAccessToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const tenantId = getTenantId();
+  if (tenantId) headers.set(TENANT_HEADER, tenantId);
+  for (let retried = false; ; retried = true) {
+    const response = await fetch(path, { headers, credentials: 'include' });
+    if (response.ok) return response.blob();
+    if (!retried && response.status === 401) {
+      const refreshed = await refreshAccessToken();
+      if (refreshed) {
+        headers.set('Authorization', `Bearer ${refreshed}`);
+        continue;
+      }
+      clearStoredSession();
+      authHandlers.onSessionExpired?.();
+    }
+    throw new Error('Could not load file.');
+  }
+}
+
 export async function apiDownload(path: string): Promise<void> {
   const headers = new Headers({ Accept: '*/*' });
   const token = getAccessToken();

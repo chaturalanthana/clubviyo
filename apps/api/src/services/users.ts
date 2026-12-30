@@ -1,10 +1,10 @@
 import argon2 from 'argon2';
 import { catalogKeysForRole, type AssignableRoleKey } from '@cluberp/shared';
-import { and, count, desc, eq } from 'drizzle-orm';
+import { and, count, desc, eq, inArray } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import { passwordResetTokens } from '../db/schema/password-reset.js';
-import { membershipPermissions, memberships, permissions, roles } from '../db/schema/rbac.js';
+import { membershipPermissions, memberships, permissions, rolePermissions, roles } from '../db/schema/rbac.js';
 import { sessions } from '../db/schema/sessions.js';
 import { tenants } from '../db/schema/tenants.js';
 import { users } from '../db/schema/users.js';
@@ -32,6 +32,7 @@ export async function listUsers(ctx: TenantContext, raw: Record<string, unknown>
         roleId: memberships.roleId,
         roleKey: roles.key,
         roleName: roles.name,
+        squadScope: memberships.squadScope,
         createdAt: users.createdAt,
       })
       .from(memberships)
@@ -42,8 +43,35 @@ export async function listUsers(ctx: TenantContext, raw: Record<string, unknown>
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
+    const membershipIds = sliced.items.map((row) => row.membershipId);
+    const roleIds = [...new Set(sliced.items.map((row) => row.roleId))];
+    const membershipGrants =
+      membershipIds.length === 0
+        ? []
+        : await tx
+            .select({ membershipId: membershipPermissions.membershipId, key: permissions.key })
+            .from(membershipPermissions)
+            .innerJoin(permissions, eq(permissions.id, membershipPermissions.permissionId))
+            .where(inArray(membershipPermissions.membershipId, membershipIds));
+    const roleGrants =
+      roleIds.length === 0
+        ? []
+        : await tx
+            .select({ roleId: rolePermissions.roleId, key: permissions.key })
+            .from(rolePermissions)
+            .innerJoin(permissions, eq(permissions.id, rolePermissions.permissionId))
+            .where(inArray(rolePermissions.roleId, roleIds));
     return listResponse({
-      items: sliced.items.map((row) => ({ ...row, createdAt: row.createdAt.toISOString(), permissions: [] as string[] })),
+      items: sliced.items.map((row) => {
+        const custom = membershipGrants.filter((grant) => grant.membershipId === row.membershipId).map((grant) => grant.key);
+        const fromRole = roleGrants.filter((grant) => grant.roleId === row.roleId).map((grant) => grant.key);
+        return {
+          ...row,
+          squadScope: row.squadScope === 'assigned' ? 'assigned' : 'all',
+          createdAt: row.createdAt.toISOString(),
+          permissions: custom.length > 0 ? custom : fromRole,
+        };
+      }),
       limit: query.limit,
       offset: query.offset,
       sort: query.sort,
@@ -61,6 +89,7 @@ export async function createUser(
     password: string;
     roleKey: AssignableRoleKey;
     permissions?: string[];
+    squadScope?: 'all' | 'assigned';
   },
 ) {
   const created = await withTenantTransaction(ctx.tenantId, async (tx) => {
@@ -90,6 +119,7 @@ export async function createUser(
       tenantId: ctx.tenantId,
       userId,
       roleId: role.id,
+      squadScope: input.squadScope === 'assigned' ? 'assigned' : 'all',
     });
     const keys = input.permissions?.length ? input.permissions : catalogKeysForRole(input.roleKey);
     const catalog = await tx.select().from(permissions);
@@ -125,7 +155,13 @@ export async function createUser(
 export async function updateUser(
   ctx: TenantContext,
   userId: string,
-  input: { displayName?: string; roleKey?: AssignableRoleKey; permissions?: string[]; password?: string },
+  input: {
+    displayName?: string;
+    roleKey?: AssignableRoleKey;
+    permissions?: string[];
+    password?: string;
+    squadScope?: 'all' | 'assigned';
+  },
 ) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     if (input.displayName || input.password) {
@@ -152,6 +188,12 @@ export async function updateUser(
         .limit(1);
       if (!role) throw Errors.notFound('Role not found.');
       await tx.update(memberships).set({ roleId: role.id, updatedAt: new Date() }).where(eq(memberships.id, membership.id));
+    }
+    if (input.squadScope) {
+      await tx
+        .update(memberships)
+        .set({ squadScope: input.squadScope, updatedAt: new Date() })
+        .where(eq(memberships.id, membership.id));
     }
     if (input.permissions) {
       await tx.delete(membershipPermissions).where(eq(membershipPermissions.membershipId, membership.id));

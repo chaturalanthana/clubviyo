@@ -34,7 +34,7 @@ export type PermissionScope = (typeof PermissionScope)[keyof typeof PermissionSc
 
 export type PermissionKey = `${PermissionScope}.${PermissionAction}`;
 
-export type AccessColumnAction = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export';
+export type AccessColumnAction = 'view' | 'create' | 'edit' | 'delete' | 'approve' | 'export' | 'administer';
 
 export const ACCESS_MATRIX_COLUMNS: ReadonlyArray<{ action: AccessColumnAction; label: string }> = [
   { action: 'view', label: 'View' },
@@ -43,6 +43,7 @@ export const ACCESS_MATRIX_COLUMNS: ReadonlyArray<{ action: AccessColumnAction; 
   { action: 'delete', label: 'Delete' },
   { action: 'approve', label: 'Approve' },
   { action: 'export', label: 'Export' },
+  { action: 'administer', label: 'Administer' },
 ];
 
 export type AccessModuleDefinition = {
