@@ -36,6 +36,7 @@ import {
   recordPaymentSchema,
   renewSubscriptionsSchema,
   squadSchema,
+  squadPlayersSchema,
   staffSchema,
   trainingSessionSchema,
   updateClubSettingsSchema,
@@ -392,14 +393,9 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.put('/squads/:id/players', requirePermission('squads.edit'), validateParams(idOrCodeParamSchema), async (req, res, next) => {
+  tenant.put('/squads/:id/players', requirePermission('squads.edit'), validateParams(idOrCodeParamSchema), validateBody(squadPlayersSchema), async (req, res, next) => {
     try {
-      const playerIds = Array.isArray(req.body?.playerIds) ? (req.body.playerIds as string[]) : [];
-      const positions =
-        req.body?.positions && typeof req.body.positions === 'object'
-          ? (req.body.positions as Record<string, string | null>)
-          : undefined;
-      res.json(await club.setSquadPlayers(req.tenant!, routeParam(req.params.id), playerIds, positions));
+      res.json(await club.setSquadPlayers(req.tenant!, routeParam(req.params.id), req.body));
     } catch (error) {
       next(error);
     }

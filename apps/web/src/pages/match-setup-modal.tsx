@@ -14,7 +14,7 @@ type PlayerOption = {
 };
 
 type MatchSquadItem = { playerId: string; jerseyNumber: string | null };
-type MatchRecorderItem = { userId: string };
+type MatchRecorderItem = { userId: string; displayName: string; hasAccess: boolean };
 
 export function MatchSetupModal({
   fixture,
@@ -66,6 +66,15 @@ export function MatchSetupModal({
     if (!recorders.data) return;
     setRecorderIds(recorders.data.items.map((item) => item.userId));
   }, [recorders.data]);
+
+  const recorderOptions = useMemo(() => {
+    const clubUsers = (users.data?.items ?? []).map((user) => ({ id: user.id, label: `${user.displayName} (${user.email})` }));
+    const listed = new Set(clubUsers.map((user) => user.id));
+    const unlisted = (recorders.data?.items ?? [])
+      .filter((item) => !listed.has(item.userId))
+      .map((item) => ({ id: item.userId, label: item.hasAccess ? item.displayName : `${item.displayName} (no longer has access)` }));
+    return [...unlisted, ...clubUsers];
+  }, [users.data, recorders.data]);
 
   const saveSquad = useMutation({
     mutationFn: () =>
@@ -157,7 +166,7 @@ export function MatchSetupModal({
           </p>
           {auth.can('users.view') ? (
             <div className="max-h-40 space-y-2 overflow-auto rounded-lg border border-[var(--color-line)] p-3">
-              {(users.data?.items ?? []).map((user) => (
+              {recorderOptions.map((user) => (
                 <label key={user.id} className="flex items-center gap-2 text-sm">
                   <input
                     type="checkbox"
@@ -169,7 +178,7 @@ export function MatchSetupModal({
                       )
                     }
                   />
-                  {user.displayName} ({user.email})
+                  {user.label}
                 </label>
               ))}
             </div>

@@ -4,7 +4,9 @@ export type SquadScope = 'all' | 'assigned';
 
 export type TenantContext = {
   tenantId: string;
+  /** A platform admin's ID when `isPlatformAdmin` is set. That ID is not in `users`. */
   userId: string;
+  isPlatformAdmin?: boolean;
   sessionId: string;
   permissions: ReadonlySet<PermissionKey>;
   squadScope: SquadScope;

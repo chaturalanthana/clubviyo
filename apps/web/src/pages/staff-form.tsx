@@ -74,7 +74,7 @@ export function StaffFormPage() {
 
   const rolesQuery = useQuery({
     queryKey: ['staff-roles-select'],
-    queryFn: () => api<ListResponse<NamedRecord>>('/v1/config/staff-roles?limit=100'),
+    queryFn: () => api<ListResponse<NamedRecord>>('/v1/staff-roles?limit=100'),
   });
 
   const squadsQuery = useQuery({
@@ -103,6 +103,11 @@ export function StaffFormPage() {
     });
     setHydratedId(s.id);
   }, [staffQuery.data, hydratedId]);
+
+  // An inactive role is only offered to staff who already have it.
+  const roles = (rolesQuery.data?.items ?? []).filter((role) => role.status === 'active' || role.id === form.staffRoleId);
+  const linkedUserUnlisted =
+    Boolean(form.userId) && usersQuery.isSuccess && !usersQuery.data.items.some((user) => user.id === form.userId);
 
   const save = useMutation({
     mutationFn: () =>
@@ -303,9 +308,9 @@ export function StaffFormPage() {
                     onChange={(e) => setForm({ ...form, staffRoleId: e.target.value })}
                   >
                     <option value="">Unassigned</option>
-                    {(rolesQuery.data?.items ?? []).map((role) => (
+                    {roles.map((role) => (
                       <option key={role.id} value={role.id}>
-                        {role.name}
+                        {role.status === 'active' ? role.name : `${role.name} (inactive)`}
                       </option>
                     ))}
                   </SelectInput>
@@ -348,6 +353,11 @@ export function StaffFormPage() {
                     onChange={(e) => setForm({ ...form, userId: e.target.value })}
                   >
                     <option value="">Not linked</option>
+                    {linkedUserUnlisted ? (
+                      <option value={form.userId}>
+                        {usersQuery.data?.page.hasMore ? 'Current login account' : 'Removed user (no longer has access)'}
+                      </option>
+                    ) : null}
                     {(usersQuery.data?.items ?? []).map((user) => (
                       <option key={user.id} value={user.id}>
                         {user.displayName} ({user.email})

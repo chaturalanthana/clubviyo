@@ -22,7 +22,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 949–953). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 966–994).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 951–955). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 968–996).
 
 Live check: player detail included both `photoData` and `documents`.
 
@@ -30,9 +30,11 @@ Live check: player detail included both `photoData` and `documents`.
 
 `PATCH` on a sport, measurement unit or option set with neither `name` nor `code` returns `400`, for example a body with only `status`. The ERP always sends the name.
 
-### Deleting a user who has recorded something returns 500
+### Deleting a user can keep the account
 
-`DELETE /v1/users/:id` deletes the user's account when no other club uses it. If another record still points to that account, for example as a match recorder, the database refuses and the request returns `500` with code `INTERNAL`. Nothing is changed. Setting the user inactive with `PATCH /v1/users/:id/status` works. Whether delete should instead remove access and keep the account is a product decision.
+`DELETE /v1/users/:id` removes the user's membership and permissions, so they lose access to the club at once. The account is deleted only when nothing else uses it. If a record or another club still points to it, the account stays, the records keep their links, and the response has `accountKept: true`. The ERP tells the admin which of the two happened. Adding the same email again restores access to the same account.
+
+A removed user can still be an assigned match recorder. If they were the only one, nobody else can record that match until an admin changes the recorders. The ERP lists them as "no longer has access" so they can be unticked.
 
 ### A record deleted while another request is saving a link to it can return 500
 
@@ -77,7 +79,7 @@ The setting has no history. Turning a status on or off changes the rate for ever
 
 ### Dashboard upcoming fixtures omit the opponent
 
-`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 444). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
+`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 440). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
 
 Live check: the dashboard payload for the seeded squad listed upcoming fixtures with no opponent fields. `GET /v1/fixtures` and `GET /v1/opposition-teams` both returned `200`.
 
