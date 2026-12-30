@@ -492,9 +492,10 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
       batchYear: typeof input.batchYear === 'number' ? input.batchYear : null,
       photoData: (input.photoData as string) || null,
       ...(joinedOn ? { joinedOn } : {}),
-      emailOptIn: input.emailOptIn !== false,
-      smsOptIn: input.smsOptIn !== false,
-      status: (input.status as string) || 'active',
+      // When undefined, an update keeps the saved value and an insert uses the column default (opted in, active).
+      emailOptIn: input.emailOptIn as boolean | undefined,
+      smsOptIn: input.smsOptIn as boolean | undefined,
+      status: input.status as string | undefined,
       searchText: searchText(firstName, lastName, input.email as string, input.phone as string),
       updatedAt: new Date(),
     };
