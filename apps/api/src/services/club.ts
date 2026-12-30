@@ -76,6 +76,35 @@ async function requireClubSquad(tx: DbTx, ctx: TenantContext, squadId: string) {
   return squad;
 }
 
+const CLUB_REFERENCES = {
+  ageGroupId: { table: namedRegistryTables['age-groups'], label: 'Age group' },
+  positionId: { table: namedRegistryTables['player-positions'], label: 'Position' },
+  seasonId: { table: seasons, label: 'Season' },
+  competitionId: { table: namedRegistryTables.competitions, label: 'Competition' },
+  opponentId: { table: namedRegistryTables['opposition-teams'], label: 'Opponent' },
+  venueId: { table: namedRegistryTables.venues, label: 'Venue' },
+  injuryTypeId: { table: namedRegistryTables['injury-types'], label: 'Injury type' },
+} as const;
+type ClubReference = keyof typeof CLUB_REFERENCES;
+
+async function requireClubReferences(
+  tx: DbTx,
+  ctx: TenantContext,
+  input: Partial<Record<ClubReference, string | null>>,
+) {
+  for (const field of Object.keys(input) as ClubReference[]) {
+    const id = input[field];
+    if (!id) continue;
+    const { table, label } = CLUB_REFERENCES[field];
+    const [row] = await tx
+      .select({ id: table.id })
+      .from(table)
+      .where(and(eq(table.id, id), eq(table.tenantId, ctx.tenantId)))
+      .limit(1);
+    if (!row) throw Errors.validation(`${label} not found.`, { [field]: `Unknown ${label.toLowerCase()}.` });
+  }
+}
+
 async function requireClubPlayer(tx: DbTx, ctx: TenantContext, playerId: string) {
   const [player] = await tx
     .select()
@@ -845,6 +874,9 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
     const filters = [eq(players.tenantId, ctx.tenantId)];
     if (query.filters.status) filters.push(eq(players.status, query.filters.status));
     if (query.filters.squadId) {
+      if (!isUuid(query.filters.squadId)) {
+        throw Errors.validation('Squad filter must be a valid ID.', { 'filter[squadId]': 'Invalid ID.' });
+      }
       assertSquadAccess(ctx, query.filters.squadId, 'Squad not found.');
       filters.push(eq(players.squadId, query.filters.squadId));
     }
@@ -933,6 +965,7 @@ export async function savePlayer(ctx: TenantContext, input: Record<string, unkno
     const squadId = (input.squadId as string) || null;
     if (squadId) await requireClubSquad(tx, ctx, squadId);
     else if (ctx.squadScope === 'assigned') throw Errors.notFound('Squad not found.');
+    await requireClubReferences(tx, ctx, { positionId: input.positionId as string | null });
     const medicalWritable = canEditMedical(ctx);
     const payload = {
       firstName,
@@ -1109,6 +1142,7 @@ export async function setSquadPlayers(
         if (!isUuid(playerId)) continue;
         await requireClubPlayer(tx, ctx, playerId);
         const validPos = positionId && isUuid(positionId) ? positionId : null;
+        await requireClubReferences(tx, ctx, { positionId: validPos });
         await tx
           .update(players)
           .set({ positionId: validPos, updatedAt: new Date() })
@@ -1130,6 +1164,7 @@ export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: str
         .limit(1);
       if (!existing) throw Errors.notFound();
       if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
+      await requireClubReferences(tx, ctx, { ageGroupId: input.ageGroupId, seasonId: input.seasonId });
       const [row] = await tx
         .update(squads)
         .set({
@@ -1147,6 +1182,7 @@ export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: str
     }
     if (ctx.squadScope === 'assigned') throw Errors.forbidden('Assigned squad scope cannot create squads.');
     await requireSport(tx, ctx.tenantId, input.sportId);
+    await requireClubReferences(tx, ctx, { ageGroupId: input.ageGroupId, seasonId: input.seasonId });
     const code = await nextCode(tx, ctx.tenantId, 'squads', 'SQD');
     const [row] = await tx
       .insert(squads)
@@ -1316,8 +1352,10 @@ export async function saveFixture(ctx: TenantContext, input: Record<string, unkn
       status: (input.status as string) || 'scheduled',
       updatedAt: new Date(),
     };
+    const { seasonId, competitionId, opponentId, venueId } = payload;
     if (id) {
       const existing = await requireClubFixture(tx, ctx, id);
+      await requireClubReferences(tx, ctx, { seasonId, competitionId, opponentId, venueId });
       if (input.period === undefined) payload.period = existing.period;
       const [row] = await tx
         .update(fixtures)
@@ -1327,6 +1365,7 @@ export async function saveFixture(ctx: TenantContext, input: Record<string, unkn
       if (!row) throw Errors.notFound();
       return row;
     }
+    await requireClubReferences(tx, ctx, { seasonId, competitionId, opponentId, venueId });
     const [row] = await tx.insert(fixtures).values({ id: newId(), tenantId: ctx.tenantId, ...payload }).returning();
     return row;
   });
@@ -1409,6 +1448,7 @@ export async function saveTraining(ctx: TenantContext, input: Record<string, unk
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const squadId = String(input.squadId);
     await requireClubSquad(tx, ctx, squadId);
+    await requireClubReferences(tx, ctx, { venueId: input.venueId as string | null });
     const payload = {
       squadId,
       venueId: (input.venueId as string) || null,
@@ -1608,6 +1648,7 @@ export async function saveInjuryInTx(
     await requireClubPlayer(tx, ctx, playerId);
     const status = (input.status as string) || 'open';
     await assertStatusOption(tx, ctx.tenantId, 'injury_status', status, allowInactiveStatus);
+    await requireClubReferences(tx, ctx, { injuryTypeId: input.injuryTypeId as string | null });
     const payload = {
       playerId,
       injuryTypeId: (input.injuryTypeId as string) || null,
@@ -1622,9 +1663,10 @@ export async function saveInjuryInTx(
       const [existing] = await tx
         .select()
         .from(injuries)
-        .where(and(eq(injuries.id, id), eq(injuries.tenantId, ctx.tenantId)))
+        .where(eq(injuries.id, id))
         .limit(1);
       if (existing) {
+        if (existing.tenantId !== ctx.tenantId) throw Errors.notFound('Injury not found.');
         await requireClubPlayer(tx, ctx, existing.playerId);
         if (expectedUpdatedAt && existing.updatedAt.toISOString() !== new Date(expectedUpdatedAt).toISOString()) {
           throw Errors.conflict('Injury was updated by another user.');

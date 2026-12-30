@@ -39,7 +39,11 @@ import {
   staffSchema,
   trainingSessionSchema,
   updateClubSettingsSchema,
+  updateFixtureSchema,
+  updateInjurySchema,
+  updateMembershipPlanSchema,
   updateNamedRecordSchema,
+  updateSeasonSchema,
   updateSquadSchema,
 } from '@cluberp/shared';
 import { createUserRequestSchema, updateUserRequestSchema, updateUserStatusRequestSchema } from '@cluberp/shared';
@@ -232,7 +236,7 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.patch('/seasons/:id', requirePermission('config.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/seasons/:id', requirePermission('config.edit'), validateParams(uuidIdParamSchema), validateBody(updateSeasonSchema), async (req, res, next) => {
     try {
       res.json(await club.saveSeason(req.tenant!, req.body, routeParam(req.params.id)));
     } catch (error) {
@@ -254,7 +258,7 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.patch('/membership-plans/:id', requirePermission('config.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/membership-plans/:id', requirePermission('config.edit'), validateParams(uuidIdParamSchema), validateBody(updateMembershipPlanSchema), async (req, res, next) => {
     try {
       res.json(await club.savePlan(req.tenant!, req.body, routeParam(req.params.id)));
     } catch (error) {
@@ -448,7 +452,7 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.patch('/fixtures/:id', requirePermission('fixtures.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/fixtures/:id', requirePermission('fixtures.edit'), validateParams(uuidIdParamSchema), validateBody(updateFixtureSchema), async (req, res, next) => {
     try {
       res.json(await club.saveFixture(req.tenant!, req.body, routeParam(req.params.id)));
     } catch (error) {
@@ -529,7 +533,7 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.patch('/injuries/:id', requirePermission('injuries.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/injuries/:id', requirePermission('injuries.edit'), validateParams(uuidIdParamSchema), validateBody(updateInjurySchema), async (req, res, next) => {
     try {
       res.json(await club.saveInjury(req.tenant!, req.body, routeParam(req.params.id)));
     } catch (error) {

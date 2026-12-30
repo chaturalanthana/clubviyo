@@ -24,11 +24,12 @@ import {
   type TemplateParameterRef,
 } from '../db/schema/performance.js';
 import { matchRecorders } from '../db/schema/performance.js';
-import { fixtures, matchSquad, players } from '../db/schema/rugby.js';
+import { fixtures, matchSquad, players, squads } from '../db/schema/rugby.js';
 import { memberships } from '../db/schema/rbac.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
 import { Errors } from '../errors/app-error.js';
+import { isUniqueViolation } from '../errors/client-error.js';
 import { newId } from '../lib/ids.js';
 import { writeAudit } from './audit.js';
 import { assertSquadAccess } from './access.js';
@@ -46,15 +47,6 @@ function slugCode(name: string, fallback: string): string {
 function iso(value: Date | string | null | undefined): string | null {
   if (!value) return null;
   return value instanceof Date ? value.toISOString() : String(value);
-}
-
-function isUniqueViolation(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 5 && current && typeof current === 'object'; depth += 1) {
-    if ('code' in current && (current as { code?: unknown }).code === '23505') return true;
-    current = 'cause' in current ? (current as { cause?: unknown }).cause : undefined;
-  }
-  return false;
 }
 
 function rethrowDuplicateCode(error: unknown, message: string): never {
@@ -724,6 +716,15 @@ export async function savePerformanceTarget(
     if (!parameter) throw Errors.validation('Parameter not found.', { parameterId: 'Unknown parameter.' });
     const squadId = input.squadId === undefined ? (existing?.squadId ?? null) : input.squadId;
     if (squadId) assertSquadAccess(ctx, squadId, 'Squad not found.');
+    if (input.squadId) {
+      const [squad] = await tx
+        .select({ id: squads.id })
+        .from(squads)
+        .where(and(eq(squads.id, input.squadId), eq(squads.tenantId, ctx.tenantId)))
+        .limit(1);
+      if (!squad) throw Errors.notFound('Squad not found.');
+    }
+    if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
     const payload = {
       parameterId,
       squadId,

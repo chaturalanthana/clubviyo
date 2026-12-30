@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { calendarDateSchema } from './validation.js';
 
 export const recordStatusSchema = z.enum(['active', 'inactive']);
 export type RecordStatus = z.infer<typeof recordStatusSchema>;
@@ -87,8 +88,8 @@ export const seasonSchema = z.object({
 export const createSeasonSchema = z
   .object({
     name: nameSchema,
-    startDate: z.string().min(8),
-    endDate: z.string().min(8),
+    startDate: calendarDateSchema,
+    endDate: calendarDateSchema,
   })
   .strict();
 

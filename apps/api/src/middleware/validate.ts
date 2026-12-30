@@ -33,12 +33,19 @@ function fieldsFromZod(error: {
   return fields;
 }
 
+function bodyMessage(fields: Record<string, string>): string {
+  const [key, message] = fields._root ? ['_root', fields._root] : (Object.entries(fields)[0] ?? []);
+  if (!key || !message) return 'Request body is invalid.';
+  if (message !== 'Required') return message;
+  return key === '_root' ? 'Request body is required.' : `${key} is required.`;
+}
+
 export function validateBody(schema: ZodTypeAny) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
       const fields = fieldsFromZod(result.error);
-      next(Errors.validation(fields._root || Object.values(fields)[0] || 'Request body is invalid.', fields));
+      next(Errors.validation(bodyMessage(fields), fields));
       return;
     }
     req.body = result.data;
