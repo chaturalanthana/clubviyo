@@ -108,7 +108,7 @@ export const attendanceSchema = z.object({
   records: z.array(
     z.object({
       playerId: z.string().uuid(),
-      status: z.enum(['present', 'absent', 'excused']),
+      status: z.string().trim().min(1).max(80),
       remarks: z.string().trim().max(500).nullable().optional(),
       expectedUpdatedAt: z.string().nullable().optional(),
     }),
@@ -122,7 +122,7 @@ export const injurySchema = z.object({
   severity: z.enum(['minor', 'moderate', 'severe']),
   expectedReturnOn: z.string().nullable().optional(),
   notes: optionalText,
-  status: z.enum(['open', 'cleared']).optional(),
+  status: z.string().trim().min(1).max(80).optional(),
 });
 
 export const memberSchema = z.object({
