@@ -20,31 +20,31 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ## Confirmed bugs and contract gaps
 
-### REST match events can omit the parameter
-
-`POST /v1/fixtures/:id/performance-events` requires only `playerId` (`packages/shared/src/performance.ts` lines 203–213). The service stores the event even when both `parameterVersionId` and `eventCode` are missing (`apps/api/src/services/performance.ts` lines 552–598). Sync `match.event` requires one of those fields (`apps/api/src/services/sync.ts` lines 516–519).
-
-Live check: a club-admin POST with only `playerId` returned `201`, with `eventCode` and `parameterVersionId` null and score `1.0000`.
-
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 873–877). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 890–918).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 875–879). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 890–918).
 
 Live check: player detail included both `photoData` and `documents`.
 
-### Option item PATCH does not validate UUIDs
+### Some invalid requests still return 500
 
-`PATCH /v1/option-sets/:id/items/:itemId` does not UUID-validate path params (`apps/api/src/routes/performance.ts` lines 200–211).
+Live check: each of these returned `500` with code `INTERNAL`.
 
-Live check: `PATCH /v1/option-sets/not-a-uuid/items/also-bad` returned `500` with code `INTERNAL`.
+- `GET /v1/coaching/dashboard?squadId=not-a-uuid`.
+- `PATCH` on a sport, measurement unit or option set with neither `name` nor `code`, for example only `status`. The ERP always sends the name.
+- `POST /v1/performance-targets` with a `sportId` that does not exist. Targets also do not check that the sport belongs to the club.
 
 ### Config pull omits scoring fields
 
 Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 143–159). Offline scoring cannot be reconstructed from the config pull alone.
 
-### Squad sport cannot be set from the ERP squad form
+### Match Day needs a template that fits the squad's sport
 
-The API accepts `sportId` on squad create and update (`packages/shared/src/domain.ts` lines 48–54; `apps/api/src/services/club.ts` lines 1120–1138). The ERP squad form sends name, age group, season and status only (`apps/web/src/pages/rugby.tsx` lines 364–411). The seeded Senior XV squad has `sportId` null. Match Day uses the squad sport when it is set, and otherwise the first active match template (`MatchDayRepository.kt` lines 363–367).
+The squad form sets the sport. For a squad with a sport, Match Day uses an active match template for that sport, or one with no sport. If neither exists it shows "No active match template for (sport)" and recording is blocked until one is added and synced. A squad with no sport, including the seeded Senior XV, still uses the first active match template, which can belong to any sport.
+
+### Older blank match events are kept
+
+Match events now need `parameterVersionId` or `eventCode`. Events stored without either before this rule stay in the database.
 
 ### Club time zone cannot be updated
 
@@ -54,7 +54,7 @@ Live check: `PATCH /v1/settings/club` with `{"timeZone":"UTC"}` returned `400` `
 
 ### Dashboard counts use fixed status codes
 
-Attendance rates count only status `present` (`apps/api/src/services/performance.ts` line 181; `apps/api/src/services/club.ts` lines 1830 and 2077). The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts` lines 196 and 223). A club can add other status codes. Those codes do not change these counts.
+Attendance rates count only status `present` (`apps/api/src/services/performance.ts` line 181; `apps/api/src/services/club.ts` lines 1844 and 2091). The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts` lines 196 and 223). A club can add other status codes. Those codes do not change these counts.
 
 ### Other contract notes
 

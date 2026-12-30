@@ -23,7 +23,14 @@ import {
   upsertAvailabilitySchema,
 } from '@cluberp/shared';
 import { requireAnyPermission, requirePermission } from '../middleware/authorize.js';
-import { idOrCodeParamSchema, routeParam, uuidIdParamSchema, validateBody, validateParams } from '../middleware/validate.js';
+import {
+  idOrCodeParamSchema,
+  optionItemParamsSchema,
+  routeParam,
+  uuidIdParamSchema,
+  validateBody,
+  validateParams,
+} from '../middleware/validate.js';
 import * as config from '../services/performance-config.js';
 import * as performance from '../services/performance.js';
 
@@ -79,7 +86,7 @@ export function registerPerformanceRoutes(tenant: Router) {
     },
   );
 
-  tenant.get('/sports', configRead, async (req, res, next) => {
+  tenant.get('/sports', requireAnyPermission('config.view', 'performance.view', 'performance.administer', 'squads.view'), async (req, res, next) => {
     try {
       res.json(await config.listSports(req.tenant!));
     } catch (error) {
@@ -200,6 +207,7 @@ export function registerPerformanceRoutes(tenant: Router) {
   tenant.patch(
     '/option-sets/:id/items/:itemId',
     configEdit,
+    validateParams(optionItemParamsSchema),
     validateBody(updateOptionItemSchema),
     async (req, res, next) => {
       try {

@@ -8,6 +8,10 @@ export const uuidIdParamSchema = z.object({
   id: z.string().regex(UUID_LIKE_RE),
 });
 
+export const optionItemParamsSchema = uuidIdParamSchema.extend({
+  itemId: z.string().regex(UUID_LIKE_RE),
+});
+
 export const idOrCodeParamSchema = z.object({
   id: z.string().trim().min(1).max(64),
 });

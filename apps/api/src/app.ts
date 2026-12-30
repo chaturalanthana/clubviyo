@@ -40,6 +40,7 @@ import {
   trainingSessionSchema,
   updateClubSettingsSchema,
   updateNamedRecordSchema,
+  updateSquadSchema,
 } from '@cluberp/shared';
 import { createUserRequestSchema, updateUserRequestSchema, updateUserStatusRequestSchema } from '@cluberp/shared';
 import * as club from './services/club.js';
@@ -396,7 +397,7 @@ export function createApp() {
       next(error);
     }
   });
-  tenant.patch('/squads/:id', requirePermission('squads.edit'), validateParams(uuidIdParamSchema), async (req, res, next) => {
+  tenant.patch('/squads/:id', requirePermission('squads.edit'), validateParams(uuidIdParamSchema), validateBody(updateSquadSchema), async (req, res, next) => {
     try {
       res.json(await club.saveSquad(req.tenant!, req.body, routeParam(req.params.id)));
     } catch (error) {

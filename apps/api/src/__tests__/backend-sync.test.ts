@@ -230,7 +230,7 @@ describe('backend sync', () => {
         tx(
           'attendance.upsert',
           { sessionId: clubA.sessionAId, playerId: clubA.playerCId, status: 'present' },
-          { squadId: clubA.squadAId, occurredAt: '2026-12-30T11:00:00.000Z' },
+          { squadId: clubA.squadAId, occurredAt: new Date(Date.now() + 60_000).toISOString() },
         ),
         tx(
           'attendance.upsert',

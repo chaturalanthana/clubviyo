@@ -513,11 +513,6 @@ async function applyOne(tx: DbTx, ctx: TenantContext, item: SyncTransaction): Pr
     case 'match.event': {
       requireItemPermission(ctx, 'performance.create');
       const payload = parsePayload(matchEventPayloadSchema, item.payload);
-      if (!payload.parameterVersionId && !payload.eventCode) {
-        throw Errors.validation('parameterVersionId or eventCode is required.', {
-          parameterVersionId: 'Required when eventCode is omitted.',
-        });
-      }
       const [fixture] = await tx
         .select()
         .from(fixtures)

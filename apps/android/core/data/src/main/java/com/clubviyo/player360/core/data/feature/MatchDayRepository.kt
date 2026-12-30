@@ -159,13 +159,14 @@ class MatchDayRepository @Inject constructor(
         val canCreate = gate.can("performance.create")
         val assignedOnly = recorderIds.isNotEmpty()
         val isRecorder = userId != null && userId in recorderIds
-        val canRecord = canCreate && (!assignedOnly || isRecorder) && gate.canReadCache()
+        val missingTemplate = cachedConfig()?.let { MatchTemplates.missingReason(it, squadSportId(squadId)) }
+        val canRecord = canCreate && (!assignedOnly || isRecorder) && gate.canReadCache() && missingTemplate == null
         val blocked = when {
             !gate.can("fixtures.view") -> "You do not have permission to view fixtures."
             !gate.canReadCache() -> "Cached match data expired. Connect to refresh. Unsent recordings are kept."
             !canCreate -> "You do not have permission to record match events."
             assignedOnly && !isRecorder -> "Only assigned recorders can record this match."
-            else -> null
+            else -> missingTemplate
         }
         val cacheOpen = gate.canReadCache()
         return MatchDayBoard(
@@ -362,10 +363,11 @@ class MatchDayRepository @Inject constructor(
 
     private suspend fun matchTemplate(squadId: String?): TemplateDto? {
         val config = cachedConfig() ?: return null
-        val sportId = featureAccess.current().context?.squads?.firstOrNull { it.id == squadId }?.sportId
-        val matches = config.templates.upserts.filter { it.kind == "match" && it.status == "active" }
-        return matches.firstOrNull { sportId != null && it.sportId == sportId } ?: matches.firstOrNull()
+        return MatchTemplates.select(config, squadSportId(squadId))
     }
+
+    private suspend fun squadSportId(squadId: String?): String? =
+        featureAccess.current().context?.squads?.firstOrNull { it.id == squadId }?.sportId
 
     private suspend fun cachedConfig(): SyncConfigResponse? {
         val row = databaseProvider.currentOrNull()?.configCacheDao()?.get("config") ?: return null

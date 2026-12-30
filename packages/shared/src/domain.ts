@@ -52,6 +52,8 @@ export const squadSchema = z.object({
   sportId: z.string().uuid().nullable().optional(),
   status: recordStatusSchema.optional(),
 });
+export const updateSquadSchema = squadSchema.partial();
+export type UpdateSquad = z.infer<typeof updateSquadSchema>;
 
 export const staffSchema = z.object({
   firstName: z.string().trim().min(1).max(80),

@@ -169,6 +169,37 @@ class MatchDayScreensTest {
         saveScreenshot("match-day-cricket")
     }
 
+    @Test
+    fun missingSportTemplateShowsTheReasonAndNoTiles() {
+        val reason = "No active match template for Cricket. Ask a club admin to add one, then refresh."
+        val board = MatchDayBoard(
+            fixture = fixture,
+            players = listOf(MatchDayPlayer(player, "10")),
+            tiles = emptyList(),
+            templateName = null,
+            serverEvents = emptyList(),
+            localEvents = emptyList(),
+            recorderIds = emptyList(),
+            canRecord = false,
+            blockedReason = reason,
+            timezone = "Asia/Colombo",
+            lastUndo = null,
+        )
+        compose.setContent {
+            Player360Theme {
+                MatchDayRecordScreen(
+                    state = MatchDayRecordUiState(loading = false, board = board, selectedPlayerId = player.id),
+                    onSelectPlayer = {},
+                    onRecord = {},
+                    onUndo = {},
+                    onRefresh = {},
+                )
+            }
+        }
+        compose.onNodeWithText(reason).assertIsDisplayed()
+        compose.onNodeWithTag("tile-try").assertDoesNotExist()
+    }
+
     private fun saveScreenshot(name: String) {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         val dirs = listOf(

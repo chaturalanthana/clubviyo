@@ -200,6 +200,14 @@ export const submitAssessmentSchema = z
   })
   .strict();
 
+export function identifiesMatchEvent(value: { parameterVersionId?: string; eventCode?: string }): boolean {
+  return Boolean(value.parameterVersionId || value.eventCode);
+}
+export const unidentifiedMatchEventIssue = {
+  message: 'parameterVersionId or eventCode is required.',
+  path: ['parameterVersionId'],
+};
+
 export const submitMatchEventSchema = z
   .object({
     id: z.string().uuid().optional(),
@@ -210,7 +218,8 @@ export const submitMatchEventSchema = z
     numericValue: z.number().nullable().optional(),
     recordedAt: z.string().optional(),
   })
-  .strict();
+  .strict()
+  .refine(identifiesMatchEvent, unidentifiedMatchEventIssue);
 
 export const reverseMatchEventSchema = z
   .object({
