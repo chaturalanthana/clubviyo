@@ -140,8 +140,8 @@ export function LoginPage() {
     if (!forgotSent?.email) return;
     setResendingReset(true);
     try {
-      await sendResetEmail(forgotSent.email);
-      feedback.success('Password reset email sent.');
+      const result = await sendResetEmail(forgotSent.email);
+      feedback.success(result.message);
     } catch (error) {
       if (error instanceof ApiClientError) feedback.fromApi(error.body);
       else feedback.error('Could not resend the password reset email.');

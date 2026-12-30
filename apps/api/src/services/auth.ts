@@ -1,12 +1,14 @@
 import argon2 from 'argon2';
 import { and, eq, isNull } from 'drizzle-orm';
 import { getDb } from '../db/client.js';
+import { withTransaction } from '../db/tenant-tx.js';
 import { emailVerificationTokens } from '../db/schema/email-verification.js';
 import { passwordResetTokens } from '../db/schema/password-reset.js';
 import { sessions } from '../db/schema/sessions.js';
 import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail, randomToken, sha256 } from '../lib/ids.js';
+import { logger } from '../lib/logger.js';
 import { hashRefreshToken, issueRefreshToken, signAccessToken } from '../lib/tokens.js';
 import { listMembershipsForUser } from '../repositories/rbac.js';
 import { sendPasswordResetEmail } from './password-reset-email.js';
@@ -170,25 +172,48 @@ export async function logout(refreshToken: string | undefined) {
     .where(eq(sessions.refreshTokenHash, hashRefreshToken(refreshToken)));
 }
 
+const pendingPasswordResets = new Set<Promise<void>>();
+
+/**
+ * The response must not reveal whether the email has an account. Work that only happens for real accounts
+ * therefore runs after the response, where its duration and failures are not visible to the caller.
+ */
 export async function requestPasswordReset(email: string) {
-  const db = getDb();
-  const [user] = await db
+  const [user] = await getDb()
     .select()
     .from(users)
     .where(eq(users.emailNormalized, normalizeEmail(email)))
     .limit(1);
-  const message = 'If an account exists, reset instructions have been sent.';
-  if (!user || user.status !== 'active') return { message };
-  await db
-    .update(passwordResetTokens)
-    .set({ usedAt: new Date() })
-    .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+  if (user?.status === 'active') {
+    const pending = issuePasswordReset(user)
+      .catch((error: unknown) => {
+        logger.error({ err: error, event: 'password_reset.failed', userId: user.id });
+      })
+      .finally(() => pendingPasswordResets.delete(pending));
+    pendingPasswordResets.add(pending);
+  }
+  return { message: 'If an account exists, reset instructions have been sent.' };
+}
+
+export async function passwordResetsSettled(): Promise<void> {
+  await Promise.all(pendingPasswordResets);
+}
+
+async function issuePasswordReset(user: typeof users.$inferSelect): Promise<void> {
   const token = randomToken();
-  await db.insert(passwordResetTokens).values({
-    id: newId(),
-    userId: user.id,
-    tokenHash: sha256(token),
-    expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+  await withTransaction(async (tx) => {
+    // Serialises overlapping requests for one account, so only the newest link stays valid.
+    await tx.select({ id: users.id }).from(users).where(eq(users.id, user.id)).for('update');
+    await tx
+      .update(passwordResetTokens)
+      .set({ usedAt: new Date() })
+      .where(and(eq(passwordResetTokens.userId, user.id), isNull(passwordResetTokens.usedAt)));
+    await tx.insert(passwordResetTokens).values({
+      id: newId(),
+      userId: user.id,
+      tokenHash: sha256(token),
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+    });
   });
   const url = `${loadConfig().EMAIL_APP_URL.replace(/\/+$/, '')}/reset-password?token=${token}`;
   const memberships = await listMembershipsForUser(user.id);
@@ -198,7 +223,6 @@ export async function requestPasswordReset(email: string) {
     clubName: memberships[0]?.tenantName ?? 'ClubViYo',
     resetUrl: url,
   });
-  return { message };
 }
 
 async function findValidPasswordReset(token: string) {

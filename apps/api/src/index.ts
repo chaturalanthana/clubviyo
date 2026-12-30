@@ -2,6 +2,7 @@ import { loadConfig } from './config.js';
 import { createApp } from './app.js';
 import { runMigrations } from './db/migrate.js';
 import { logger } from './lib/logger.js';
+import { passwordResetsSettled } from './services/auth.js';
 
 const config = loadConfig();
 
@@ -15,7 +16,7 @@ const server = app.listen(config.API_PORT, config.API_HOST, () => {
 });
 
 function shutdown() {
-  server.close(() => process.exit(0));
+  server.close(() => void passwordResetsSettled().then(() => process.exit(0)));
 }
 
 process.on('SIGTERM', shutdown);
