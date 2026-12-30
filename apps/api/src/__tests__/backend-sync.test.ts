@@ -493,17 +493,17 @@ describe('backend sync', () => {
     const sets = ((config.json?.optionSets as { upserts: Array<{ code: string; items: Array<{ code: string }> }> })
       ?.upserts ?? []) as Array<{ code: string; items: Array<{ code: string }> }>;
     const codes = (code: string) => sets.find((row) => row.code === code)?.items.map((item) => item.code) ?? [];
-    expect(codes('attendance_status')).toEqual(['present', 'absent', 'excused']);
+    expect(codes('attendance_status')).toEqual(['present', 'absent', 'excused', 'late']);
     expect(codes('availability_status')).toEqual(['available', 'unavailable', 'injured']);
     expect(codes('injury_status')).toEqual(['open', 'cleared']);
 
     const rejectedPut = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionAId}/attendance`, {
-      records: [{ playerId: clubA.playerCId, status: 'late' }],
+      records: [{ playerId: clubA.playerCId, status: 'partial' }],
     });
     expect(rejectedPut.status).toBe(400);
     const rejectedSync = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sync/transactions', {
       transactions: [
-        tx('attendance.upsert', { sessionId: clubA.sessionAId, playerId: clubA.playerCId, status: 'late' }),
+        tx('attendance.upsert', { sessionId: clubA.sessionAId, playerId: clubA.playerCId, status: 'partial' }),
       ],
     });
     expect(((rejectedSync.json?.results ?? []) as Array<{ status: string }>)[0]?.status).toBe('rejected');
@@ -530,12 +530,7 @@ describe('backend sync', () => {
       (sets.json?.items ?? []) as Array<{ id: string; code: string; items: Array<{ id: string; code: string }> }>
     ).find((row) => row.code === 'attendance_status');
     expect(attendanceSet).toBeTruthy();
-    const created = await api(clubA.adminToken, clubA.tenantId, 'POST', `/v1/option-sets/${attendanceSet!.id}/items`, {
-      code: 'late',
-      label: 'Late',
-    });
-    expect(created.status).toBe(201);
-    const lateId = String(created.json?.id);
+    const lateId = attendanceSet!.items.find((row) => row.code === 'late')!.id;
 
     const putLate = await api(clubA.adminToken, clubA.tenantId, 'PUT', `/v1/training/${clubA.sessionAId}/attendance`, {
       records: [{ playerId: clubA.playerCId, status: 'late' }],
