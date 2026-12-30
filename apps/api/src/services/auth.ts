@@ -9,6 +9,7 @@ import { users } from '../db/schema/users.js';
 import { Errors } from '../errors/app-error.js';
 import { newId, normalizeEmail, randomToken, sha256 } from '../lib/ids.js';
 import { logger } from '../lib/logger.js';
+import { verifyCredentials } from '../lib/passwords.js';
 import { hashRefreshToken, issueRefreshToken, signAccessToken } from '../lib/tokens.js';
 import { listMembershipsForUser } from '../repositories/rbac.js';
 import { sendPasswordResetEmail } from './password-reset-email.js';
@@ -22,16 +23,13 @@ export async function login(input: {
   ip?: string;
 }) {
   const db = getDb();
-  const [user] = await db
+  const [account] = await db
     .select()
     .from(users)
     .where(eq(users.emailNormalized, normalizeEmail(input.email)))
     .limit(1);
-  if (!user || user.status !== 'active') {
-    throw Errors.unauthenticated('Email or password is incorrect.');
-  }
-  const ok = await argon2.verify(user.passwordHash, input.password);
-  if (!ok) throw Errors.unauthenticated('Email or password is incorrect.');
+  const user = await verifyCredentials(account, input.password);
+  if (!user) throw Errors.unauthenticated('Email or password is incorrect.');
   if (!user.emailVerifiedAt) {
     throw Errors.emailNotVerified('Verify your email before signing in. Check your inbox, or resend the verification email.');
   }
@@ -115,16 +113,13 @@ export async function issueEmailVerification(userId: string) {
 
 export async function resendEmailVerification(email: string, password: string) {
   const db = getDb();
-  const [user] = await db
+  const [account] = await db
     .select()
     .from(users)
     .where(eq(users.emailNormalized, normalizeEmail(email)))
     .limit(1);
-  if (!user || user.status !== 'active') {
-    throw Errors.unauthenticated('Email or password is incorrect.');
-  }
-  const ok = await argon2.verify(user.passwordHash, password);
-  if (!ok) throw Errors.unauthenticated('Email or password is incorrect.');
+  const user = await verifyCredentials(account, password);
+  if (!user) throw Errors.unauthenticated('Email or password is incorrect.');
   if (user.emailVerifiedAt) {
     throw Errors.invalidState('This email is already verified. Sign in to continue.');
   }
