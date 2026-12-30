@@ -408,6 +408,36 @@ describe('player 360 invalid requests', () => {
     expect((await send('POST', `/v1/performance-events/${first}/reverse`, {})).status).toBe(201);
   });
 
+  it('accepts an assessment for an older template version that lists a parameter twice', async () => {
+    const { getDb } = await import('../db/client.js');
+    const { templateVersions } = await import('../db/schema/performance.js');
+    const parameter = await send('GET', `/v1/parameters/${club.parameterId}`);
+    const ref = {
+      parameterId: club.parameterId,
+      parameterVersionId: String(parameter.json?.versionId),
+      required: true,
+      sortOrder: 0,
+    };
+    const id = randomUUID();
+    await getDb()
+      .insert(templateVersions)
+      .values({
+        id,
+        tenantId: club.tenantId,
+        templateId: club.templateId,
+        version: 99,
+        definition: { parameters: [ref, { ...ref, sortOrder: 1 }] },
+      });
+    const saved = await send('POST', '/v1/assessments', {
+      playerId: club.playerId,
+      templateVersionId: id,
+      values: [{ parameterId: club.parameterId, numericValue: 5 }],
+    });
+    expect(saved.status).toBe(201);
+    expect(saved.json?.totalScore).toBe(10);
+    expect(saved.json?.values).toHaveLength(1);
+  });
+
   it('rejects one invalid sync item without failing the batch', async () => {
     const injury = { playerId: club.playerId, occurredOn: '2026-12-20' };
     const items: Array<[string, string, Json, Json?]> = [

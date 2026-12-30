@@ -264,7 +264,7 @@ paths:
       operationId: coachingDashboard
       summary: Server-calculated squad KPIs
       description: |
-        Requires `performance.view`. `squadId` is required. Injury KPIs are null/empty without `medical.view`.
+        Requires `performance.view`. `squadId` is required and must be a UUID, otherwise the response is 400. A squad that is unknown, belongs to another club or is out of scope returns 404. Injury KPIs are null/empty without `medical.view`.
         Each upcoming fixture is `{ id, kickoffAt, homeAway, status }` and omits the opponent.
         The Android dashboard fills the opponent from `GET /v1/fixtures` and `GET /v1/opposition-teams`.
       parameters:
@@ -313,6 +313,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlayerListResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
   /v1/players/{id}:
@@ -593,6 +595,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MatchRecordersResponse'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -667,6 +671,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MatchEvent'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
@@ -756,6 +762,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Injury'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -781,8 +789,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InjuryUpdate'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /v1/squads:
     get:
       tags: [Configuration]
@@ -892,6 +904,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Sport'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -901,7 +915,7 @@ paths:
       tags: [Configuration]
       operationId: updateSport
       summary: Update a sport
-      description: Requires `config.edit` or `performance.administer`.
+      description: Requires `config.edit` or `performance.administer`. `name` or `code` is required, otherwise the response is 400.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -917,6 +931,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Sport'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '404':
           $ref: '#/components/responses/NotFound'
     delete:
@@ -978,6 +994,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MeasurementUnit'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -987,7 +1005,7 @@ paths:
       tags: [Configuration]
       operationId: updateMeasurementUnit
       summary: Update a measurement unit
-      description: Requires `config.edit` or `performance.administer`.
+      description: Requires `config.edit` or `performance.administer`. `name` or `code` is required, otherwise the response is 400.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -1003,6 +1021,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/MeasurementUnit'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1066,6 +1086,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OptionSet'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1090,6 +1112,7 @@ paths:
       tags: [Configuration]
       operationId: updateOptionSet
       summary: Update an option set
+      description: A `name` or `code` is required, otherwise the response is 400.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -1105,6 +1128,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OptionSet'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1147,6 +1172,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OptionItem'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1228,6 +1255,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ParameterDetail'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1270,6 +1299,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ParameterDetail'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1330,6 +1361,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TemplateDetail'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1372,6 +1405,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/TemplateDetail'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1419,6 +1454,7 @@ paths:
       tags: [Configuration]
       operationId: createPerformanceTarget
       summary: Create a performance target
+      description: A parameter or sport that is unknown or belongs to another club returns 400. A squad that is unknown or belongs to another club returns 404.
       requestBody:
         required: true
         content:
@@ -1432,15 +1468,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PerformanceTarget'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /v1/performance-targets/{id}:
     patch:
       tags: [Configuration]
       operationId: updatePerformanceTarget
       summary: Update a performance target
+      description: Omitted fields keep their value. `sportId` null clears the sport. A parameter or sport that is unknown or belongs to another club returns 400. A squad that is unknown or belongs to another club returns 404.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -1456,10 +1497,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PerformanceTarget'
+        '400':
+          $ref: '#/components/responses/ValidationFailed'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     delete:
       tags: [Configuration]
       operationId: deletePerformanceTarget
@@ -3004,6 +3049,9 @@ components:
     UpdateSportRequest:
       type: object
       additionalProperties: false
+      anyOf:
+        - required: [name]
+        - required: [code]
       properties:
         code:
           type: string
@@ -3030,6 +3078,9 @@ components:
     UpdateMeasurementUnitRequest:
       type: object
       additionalProperties: false
+      anyOf:
+        - required: [name]
+        - required: [code]
       properties:
         code:
           type: string
@@ -3088,6 +3139,9 @@ components:
     UpdateOptionSetRequest:
       type: object
       additionalProperties: false
+      anyOf:
+        - required: [name]
+        - required: [code]
       properties:
         code:
           type: string
