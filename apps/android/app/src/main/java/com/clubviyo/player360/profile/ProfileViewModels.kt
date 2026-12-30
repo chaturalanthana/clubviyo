@@ -24,6 +24,7 @@ data class ProfileUiState(
     val snapshot: ProfileSnapshot? = null,
     val statuses: List<String> = emptyList(),
     val message: String? = null,
+    val blockedReason: String? = null,
     val pinnedTemplate: FormTemplate? = null,
     val evaluationValues: Map<String, FormValue> = emptyMap(),
     val evaluationIssues: List<FieldIssue> = emptyList(),
@@ -34,6 +35,7 @@ data class ProfileListUiState(
     val loading: Boolean = true,
     val players: List<PlayerSyncDto> = emptyList(),
     val timezone: String? = null,
+    val blockedReason: String? = null,
 )
 
 @HiltViewModel
@@ -47,6 +49,13 @@ class ProfileListViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             val gate = featureAccess.current()
+            if (!gate.canReadCache()) {
+                _state.value = ProfileListUiState(
+                    loading = false,
+                    blockedReason = "Cached player data expired. Connect to refresh. Unsent recordings are kept.",
+                )
+                return@launch
+            }
             registryRepository.observePlayers().collect { players ->
                 _state.value = ProfileListUiState(
                     loading = false,
@@ -62,6 +71,7 @@ class ProfileListViewModel @Inject constructor(
 class PlayerProfileViewModel @Inject constructor(
     private val profileRepository: ProfileRepository,
     private val syncEngine: SyncEngine,
+    private val featureAccess: FeatureAccess,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ProfileUiState())
     val state: StateFlow<ProfileUiState> = _state
@@ -83,9 +93,21 @@ class PlayerProfileViewModel @Inject constructor(
         viewModelScope.launch {
             _state.update { it.copy(loading = true) }
             runCatching { syncEngine.syncOnce() }
+            val gate = featureAccess.current()
+            if (!gate.canReadCache()) {
+                val snapshot = profileRepository.snapshot(id)
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        snapshot = snapshot,
+                        blockedReason = "Cached player data expired. Connect to refresh. Unsent recordings are kept.",
+                    )
+                }
+                return@launch
+            }
             val snapshot = profileRepository.refresh(id)
             val statuses = profileRepository.availabilityStatuses()
-            _state.update { it.copy(loading = false, snapshot = snapshot, statuses = statuses) }
+            _state.update { it.copy(loading = false, snapshot = snapshot, statuses = statuses, blockedReason = null) }
         }
     }
 

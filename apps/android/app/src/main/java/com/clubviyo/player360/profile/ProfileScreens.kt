@@ -71,6 +71,7 @@ fun ProfileListScreen(
         Text("Player 360", style = MaterialTheme.typography.headlineMedium)
         Text("Open a player from this list or from the registry.", style = MaterialTheme.typography.bodyMedium)
         Spacer(Modifier.height(12.dp))
+        state.blockedReason?.let { Text(it, modifier = Modifier.testTag("profile-list-blocked")) }
         state.players.forEach { player ->
             PlayerPickRow(player, onOpenPlayer)
             Spacer(Modifier.height(8.dp))
@@ -136,6 +137,19 @@ fun PlayerProfileScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         val player = snapshot?.player
+        if (!state.blockedReason.isNullOrBlank()) {
+            Text(state.blockedReason, modifier = Modifier.testTag("profile-blocked"))
+            snapshot?.injuryPending?.forEach { injury ->
+                Text(
+                    "Unsent ${injury.severity} injury kept on this phone.",
+                    modifier = Modifier.testTag("injury-pending"),
+                )
+            }
+            if (snapshot?.availabilityPending == true) {
+                Text("Unsent availability change kept on this phone.", modifier = Modifier.testTag("availability-pending"))
+            }
+            return
+        }
         if (snapshot == null || player == null) {
             Text(if (state.loading) "Loading player…" else "This player is not in the cached registry.")
             return

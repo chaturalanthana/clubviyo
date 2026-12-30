@@ -24,7 +24,7 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3001/\"")
         }
         release {
-            buildConfigField("String", "API_BASE_URL", "\"https://api.clubviyo.local/\"")
+            buildConfigField("String", "API_BASE_URL", "\"${releaseApiBaseUrl()}\"")
         }
     }
 
@@ -35,6 +35,11 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    sourceSets {
+        getByName("test").assets.directories.add("$projectDir/schemas")
+        getByName("androidTest").assets.directories.add("$projectDir/schemas")
     }
 
     testOptions {
@@ -56,6 +61,10 @@ kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -90,4 +99,11 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.runtime)
     testImplementation(libs.androidx.sqlite)
+}
+
+fun releaseApiBaseUrl(): String {
+    val raw = (findProperty("PLAYER360_API_BASE_URL") as String?)?.trim().orEmpty()
+        .ifBlank { "https://api.clubviyo.local/" }
+    require(raw.startsWith("https://")) { "Release API URL must use HTTPS." }
+    return if (raw.endsWith("/")) raw else "$raw/"
 }

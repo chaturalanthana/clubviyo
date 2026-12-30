@@ -106,6 +106,12 @@ export function ClubSettingsPage() {
       if (typeof payload.financialYearStartMonth === 'string') {
         payload.financialYearStartMonth = Number(payload.financialYearStartMonth);
       }
+      if (typeof payload.offlineNormalHours === 'string') {
+        payload.offlineNormalHours = Number(payload.offlineNormalHours);
+      }
+      if (typeof payload.offlineMedicalHours === 'string') {
+        payload.offlineMedicalHours = Number(payload.offlineMedicalHours);
+      }
       return api('/v1/settings/club', { method: 'PATCH', body: JSON.stringify(payload) });
     },
     onSuccess: () => {
@@ -133,6 +139,8 @@ export function ClubSettingsPage() {
   const baseCurrency = value('baseCurrency') || 'LKR';
   const fyMonth = Number(value('financialYearStartMonth') || '1');
   const smsSenderId = value('smsSenderId');
+  const offlineNormalHours = value('offlineNormalHours') || '72';
+  const offlineMedicalHours = value('offlineMedicalHours') || '24';
   const sportMode = (value('sportMode') || 'rugby') as SportMode;
   const activeSport = SPORT_OPTIONS.find((item) => item.key === sportMode) ?? SPORT_OPTIONS[0]!;
   const locationText = [city, country].filter(Boolean).join(', ');
@@ -442,6 +450,35 @@ export function ClubSettingsPage() {
                   placeholder="CLUBERP"
                   value={smsSenderId}
                   onChange={(event) => setField('smsSenderId', event.target.value)}
+                />
+              </FormField>
+            </div>
+          </section>
+
+          <section className="rounded-xl border border-[var(--color-line)] bg-white p-5">
+            <h2 className="text-sm font-semibold text-[var(--color-ink)]">Offline access</h2>
+            <p className="mt-1 text-sm text-[var(--color-muted)]">
+              Hours since the last server check. Medical hours cannot be longer than normal hours.
+            </p>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <FormField label="Normal offline hours" htmlFor="offlineNormalHours">
+                <TextInput
+                  id="offlineNormalHours"
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={offlineNormalHours}
+                  onChange={(event) => setField('offlineNormalHours', event.target.value)}
+                />
+              </FormField>
+              <FormField label="Medical offline hours" htmlFor="offlineMedicalHours">
+                <TextInput
+                  id="offlineMedicalHours"
+                  type="number"
+                  min={1}
+                  max={720}
+                  value={offlineMedicalHours}
+                  onChange={(event) => setField('offlineMedicalHours', event.target.value)}
                 />
               </FormField>
             </div>

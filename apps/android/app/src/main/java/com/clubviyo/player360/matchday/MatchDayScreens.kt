@@ -88,6 +88,9 @@ fun MatchDayListScreen(
         if (state.blockedReason != null && state.fixtures.isEmpty()) {
             Text(state.blockedReason, modifier = Modifier.testTag("match-day-empty"))
         }
+        if (state.blockedReason != null && state.fixtures.isNotEmpty()) {
+            Text(state.blockedReason, modifier = Modifier.testTag("match-day-blocked"))
+        }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
             items(state.fixtures, key = { it.id }) { fixture ->
                 Player360Card(

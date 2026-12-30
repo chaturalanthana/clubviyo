@@ -59,7 +59,9 @@ class SessionViewModel @Inject constructor(
             _state.update { it.copy(loading = true, error = null) }
             runCatching { authRepository.login(email, password) }
                 .onSuccess { auth ->
-                    _state.update { it.copy(loading = false, auth = auth, error = null) }
+                    _state.update {
+                        it.copy(loading = false, auth = auth, error = null, offlineAccess = currentOfflineAccess(auth))
+                    }
                 }
                 .onFailure { error ->
                     _state.update {
@@ -74,7 +76,7 @@ class SessionViewModel @Inject constructor(
             _state.update { it.copy(loading = true, error = null) }
             runCatching { authRepository.changePassword(current, newPassword) }
                 .onSuccess { auth ->
-                    _state.update { it.copy(loading = false, auth = auth) }
+                    _state.update { it.copy(loading = false, auth = auth, offlineAccess = currentOfflineAccess(auth)) }
                 }
                 .onFailure { error ->
                     _state.update { it.copy(loading = false, error = error.readable()) }
@@ -85,7 +87,7 @@ class SessionViewModel @Inject constructor(
     fun selectTenant(tenantId: String) {
         viewModelScope.launch {
             val auth = authRepository.selectTenant(tenantId)
-            _state.update { it.copy(auth = auth) }
+            _state.update { it.copy(auth = auth, offlineAccess = currentOfflineAccess(auth)) }
         }
     }
 
@@ -116,8 +118,8 @@ class SessionViewModel @Inject constructor(
         }
     }
 
-    private fun currentOfflineAccess(): OfflineAccess {
-        val context = _state.value.auth?.context
+    private fun currentOfflineAccess(auth: AuthState? = _state.value.auth): OfflineAccess {
+        val context = auth?.context
         val policy = OfflinePolicy(
             normalAccessHours = context?.offlinePolicy?.normalAccessHours ?: 72,
             medicalAccessHours = context?.offlinePolicy?.medicalAccessHours ?: 24,

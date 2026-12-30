@@ -35,7 +35,7 @@ class DatabaseProvider @Inject constructor(
                 databaseFileName(userId, clubId),
             )
                 .openHelperFactory(factory)
-                .fallbackToDestructiveMigration(dropAllTables = true)
+                .addMigrations(*Player360Migrations.ALL)
                 .build()
             current = db
             currentPartition = partition

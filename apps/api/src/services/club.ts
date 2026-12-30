@@ -216,6 +216,15 @@ export async function getClubSettings(ctx: TenantContext) {
 
 export async function updateClubSettings(ctx: TenantContext, input: Record<string, unknown>) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const [current] = await tx.select().from(tenantSettings).where(eq(tenantSettings.tenantId, ctx.tenantId)).limit(1);
+    if (!current) throw Errors.notFound('Club settings not found.');
+    const nextNormal = typeof input.offlineNormalHours === 'number' ? input.offlineNormalHours : current.offlineNormalHours;
+    const nextMedical = typeof input.offlineMedicalHours === 'number' ? input.offlineMedicalHours : current.offlineMedicalHours;
+    if (nextMedical > nextNormal) {
+      throw Errors.validation('Medical offline hours cannot be longer than normal offline hours.', {
+        offlineMedicalHours: 'Must be less than or equal to normal offline hours.',
+      });
+    }
     const [row] = await tx
       .update(tenantSettings)
       .set({ ...input, updatedAt: new Date() } as typeof tenantSettings.$inferInsert)

@@ -54,6 +54,16 @@ class MatchDayListViewModel @Inject constructor(
                 }
                 return@launch
             }
+            if (!gate.canReadCache()) {
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        fixtures = emptyList(),
+                        blockedReason = "Cached match data expired. Connect to refresh. Unsent recordings are kept.",
+                    )
+                }
+                return@launch
+            }
             runCatching { repository.sync() }
             val fixtures = repository.fixtures()
             _state.update {
