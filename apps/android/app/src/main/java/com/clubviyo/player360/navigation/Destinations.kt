@@ -20,6 +20,7 @@ object Destinations {
     const val ASSESSMENTS = "assessments"
     const val MATCH_DAY = "match-day"
     const val PROFILE = "profile"
+    const val PLAYER_PROFILE = "profile/{playerId}"
 
     val featureDestinations = listOf(
         AppDestination(DASHBOARD, "Dashboard", "performance.view"),
@@ -40,4 +41,6 @@ object Destinations {
         }
 
     fun attendanceSession(sessionId: String) = "attendance/$sessionId"
+
+    fun playerProfile(playerId: String) = "profile/$playerId"
 }

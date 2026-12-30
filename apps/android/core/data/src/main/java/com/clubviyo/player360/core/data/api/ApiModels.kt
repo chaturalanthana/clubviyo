@@ -428,6 +428,124 @@ data class AssessmentSubmitPayload(
     val values: List<AssessmentValuePayload>,
 )
 
+@Serializable
+data class PerformancePlayerDto(
+    val id: String,
+    val code: String,
+    val firstName: String,
+    val lastName: String,
+    val squadId: String? = null,
+    val jerseyNumber: String? = null,
+    val positionId: String? = null,
+    val status: String = "active",
+    val hasPhoto: Boolean = false,
+)
+
+@Serializable
+data class AssessmentValueDto(
+    val parameterId: String,
+    val parameterVersionId: String? = null,
+    val numericValue: Double? = null,
+    val textValue: String? = null,
+    val booleanValue: Boolean? = null,
+    val optionItemId: String? = null,
+    val score: Double? = null,
+)
+
+@Serializable
+data class AssessmentHistoryDto(
+    val id: String,
+    val templateId: String? = null,
+    val templateVersionId: String? = null,
+    val kind: String = "assessment",
+    val notes: String? = null,
+    val recordedAt: String,
+    val totalScore: Double? = null,
+    val values: List<AssessmentValueDto> = emptyList(),
+)
+
+@Serializable
+data class MatchEventHistoryDto(
+    val id: String,
+    val fixtureId: String,
+    val parameterId: String? = null,
+    val parameterVersionId: String? = null,
+    val eventCode: String? = null,
+    val period: String? = null,
+    val numericValue: Double? = null,
+    val score: Double? = null,
+    val eventKind: String? = null,
+    val reversesEventId: String? = null,
+    val recordedAt: String,
+)
+
+@Serializable
+data class AvailabilityHistoryDto(
+    val id: String,
+    val status: String,
+    val effectiveOn: String,
+    val notes: String? = null,
+    val recordedAt: String? = null,
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class InjuryHistoryDto(
+    val id: String,
+    val playerId: String,
+    val injuryTypeId: String? = null,
+    val occurredOn: String,
+    val severity: String,
+    val expectedReturnOn: String? = null,
+    val notes: String? = null,
+    val status: String = "open",
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class InjuryUpdateHistoryDto(
+    val id: String,
+    val injuryId: String,
+    val playerId: String,
+    val status: String? = null,
+    val notes: String? = null,
+    val recordedAt: String? = null,
+)
+
+@Serializable
+data class PlayerPerformanceResponse(
+    val player: PerformancePlayerDto,
+    val assessments: List<AssessmentHistoryDto> = emptyList(),
+    val matchEvents: List<MatchEventHistoryDto> = emptyList(),
+    val matchScore: Double = 0.0,
+    val availability: List<AvailabilityHistoryDto> = emptyList(),
+    val injuries: List<InjuryHistoryDto> = emptyList(),
+    val injuryUpdates: List<InjuryUpdateHistoryDto> = emptyList(),
+)
+
+@Serializable
+data class AvailabilityUpsertPayload(
+    val playerId: String,
+    val status: String,
+    val effectiveOn: String,
+    val notes: String? = null,
+    val id: String? = null,
+    val expectedUpdatedAt: String? = null,
+)
+
+@Serializable
+data class InjuryUpsertPayload(
+    val playerId: String,
+    val occurredOn: String,
+    val id: String? = null,
+    val injuryTypeId: String? = null,
+    val severity: String? = null,
+    val expectedReturnOn: String? = null,
+    val notes: String? = null,
+    val status: String? = null,
+    val expectedUpdatedAt: String? = null,
+)
+
 object ApiHeaders {
     const val TENANT = "x-tenant-id"
     const val CORRELATION = "x-correlation-id"

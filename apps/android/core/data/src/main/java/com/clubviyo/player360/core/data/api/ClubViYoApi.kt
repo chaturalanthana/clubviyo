@@ -42,4 +42,7 @@ interface Player360Api {
 
     @GET("v1/coaching/dashboard")
     suspend fun coachingDashboard(@Query("squadId") squadId: String): Response<CoachingDashboardResponse>
+
+    @GET("v1/players/{id}/performance")
+    suspend fun playerPerformance(@Path("id") playerId: String): Response<PlayerPerformanceResponse>
 }
