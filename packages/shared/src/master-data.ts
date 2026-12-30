@@ -125,6 +125,8 @@ export const clubSettingsSchema = z.object({
   smsSenderId: z.string().nullable(),
   logoData: z.string().nullable(),
   sportMode: z.enum(SPORT_MODES),
+  offlineNormalHours: z.number().int(),
+  offlineMedicalHours: z.number().int(),
 });
 
 export const updateClubSettingsSchema = z
@@ -140,6 +142,8 @@ export const updateClubSettingsSchema = z
     smsSenderId: z.string().trim().max(20).nullable().optional(),
     logoData: z.string().nullable().optional(),
     sportMode: z.enum(SPORT_MODES).optional(),
+    offlineNormalHours: z.coerce.number().int().min(1).max(720).optional(),
+    offlineMedicalHours: z.coerce.number().int().min(1).max(720).optional(),
   })
   .strict();
 

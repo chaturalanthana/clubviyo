@@ -1037,6 +1037,22 @@ export function InjuriesPage() {
     queryFn: () => api<ListResponse<Player>>('/v1/players?limit=100&offset=0'),
   });
   const query = useQuery({ queryKey: ['injuries'], queryFn: () => api<{ items: Injury[] }>('/v1/injuries') });
+  const optionSets = useQuery({
+    queryKey: ['option-sets'],
+    queryFn: () =>
+      api<{ items: Array<{ code: string; items: Array<{ code: string; label: string; status: string }> }> }>(
+        '/v1/option-sets',
+      ),
+  });
+  const injuryStatuses = useMemo(() => {
+    const items =
+      optionSets.data?.items.find((set) => set.code === 'injury_status')?.items.filter((item) => item.status === 'active') ??
+      [];
+    if (form.status && !items.some((item) => item.code === form.status)) {
+      return [...items, { code: form.status, label: form.status, status: 'active' }];
+    }
+    return items;
+  }, [optionSets.data, form.status]);
   const data = useMemo(
     () =>
       itemsAsList(query.data?.items, {
@@ -1180,8 +1196,11 @@ export function InjuriesPage() {
                 value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value })}
               >
-                <option value="open">Open</option>
-                <option value="cleared">Cleared</option>
+                {injuryStatuses.map((item) => (
+                  <option key={item.code} value={item.code}>
+                    {item.label}
+                  </option>
+                ))}
               </SelectInput>
             </FormField>
           ) : null}

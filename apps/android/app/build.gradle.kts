@@ -30,12 +30,13 @@ android {
             buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3001/\"")
         }
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            buildConfigField("String", "API_BASE_URL", "\"https://api.clubviyo.local/\"")
+            buildConfigField("String", "API_BASE_URL", "\"${releaseApiBaseUrl()}\"")
         }
     }
 
@@ -115,4 +116,18 @@ dependencies {
     testImplementation(platform(libs.androidx.compose.bom))
     testImplementation(libs.androidx.compose.ui.test)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
+
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.rules)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test)
+}
+
+fun releaseApiBaseUrl(): String {
+    val raw = (findProperty("PLAYER360_API_BASE_URL") as String?)?.trim().orEmpty()
+        .ifBlank { "https://api.clubviyo.local/" }
+    require(raw.startsWith("https://")) { "Release API URL must use HTTPS." }
+    return if (raw.endsWith("/")) raw else "$raw/"
 }

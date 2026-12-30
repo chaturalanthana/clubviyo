@@ -254,12 +254,16 @@ class AttendanceViewModel @Inject constructor(
                         loading = false,
                         squads = squads,
                         selectedSquadId = selected,
-                        sessions = entities.mapNotNull { row -> attendanceRepository.decodeSession(row.json) },
+                        sessions = if (gate.canReadCache()) {
+                            entities.mapNotNull { row -> attendanceRepository.decodeSession(row.json) }
+                        } else {
+                            emptyList()
+                        },
                         statuses = statuses,
-                        canEdit = gate.can("training.edit"),
+                        canEdit = gate.can("training.edit") && gate.canReadCache(),
                         timeZone = gate.context?.club?.timezone ?: "Asia/Colombo",
-                        blockedReason = if (!gate.canReadCache() && entities.isEmpty()) {
-                            "Session cache expired. You can still keep unsent recordings."
+                        blockedReason = if (!gate.canReadCache()) {
+                            "Session cache expired. Connect to refresh. Unsent recordings are kept."
                         } else {
                             null
                         },

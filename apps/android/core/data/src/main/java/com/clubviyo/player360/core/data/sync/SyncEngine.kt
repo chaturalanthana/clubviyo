@@ -23,6 +23,7 @@ import com.clubviyo.player360.core.data.feature.FeatureAccess
 import com.clubviyo.player360.core.data.offline.OfflineAccessPolicy
 import com.clubviyo.player360.core.data.offline.OfflinePolicy
 import com.clubviyo.player360.core.data.profile.MedicalCache
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.encodeToString
@@ -49,8 +50,12 @@ class SyncEngine @Inject constructor(
         val db = databaseProvider.open(user.id, tenantId)
         db.outboxDao().resetInFlight()
 
-        val contextResponse = api.context()
-        if (contextResponse.isSuccessful && contextResponse.body() != null) {
+        val contextResponse = try {
+            api.context()
+        } catch (_: IOException) {
+            null
+        }
+        if (contextResponse?.isSuccessful == true && contextResponse.body() != null) {
             val context = contextResponse.body()!!
             db.contextDao().put(
                 CachedContextEntity(
@@ -90,7 +95,14 @@ class SyncEngine @Inject constructor(
                     )
                 },
             )
-            val response = api.syncTransactions(request)
+            val response = try {
+                api.syncTransactions(request)
+            } catch (_: IOException) {
+                chunk.forEach { row ->
+                    db.outboxDao().updateResult(row.clientTransactionId, OutboxStatus.PENDING, "Network or server error", null)
+                }
+                return SyncRunResult.Retry
+            }
             if (!response.isSuccessful || response.body() == null) {
                 chunk.forEach { row ->
                     db.outboxDao().updateResult(row.clientTransactionId, OutboxStatus.PENDING, "Network or server error", null)
@@ -153,12 +165,18 @@ class SyncEngine @Inject constructor(
         }
     }
 
-    fun currentOfflineAccess(nowEpochMs: Long = System.currentTimeMillis()) =
-        OfflineAccessPolicy.evaluate(
+    suspend fun currentOfflineAccess(nowEpochMs: Long = System.currentTimeMillis()): com.clubviyo.player360.core.data.offline.OfflineAccess {
+        val gate = featureAccess.current()
+        val policy = OfflinePolicy(
+            normalAccessHours = gate.context?.offlinePolicy?.normalAccessHours ?: 72,
+            medicalAccessHours = gate.context?.offlinePolicy?.medicalAccessHours ?: 24,
+        )
+        return OfflineAccessPolicy.evaluate(
             lastServerCheckEpochMs = sessionStore.snapshot().lastServerCheckEpochMs,
             nowEpochMs = nowEpochMs,
-            policy = OfflinePolicy(),
+            policy = policy,
         )
+    }
 
     private suspend fun pullConfig(db: Player360Database) {
         var since = db.syncMetaDao().get(KEY_CONFIG_CURSOR)

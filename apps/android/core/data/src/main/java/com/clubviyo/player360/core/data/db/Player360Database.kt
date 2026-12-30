@@ -21,8 +21,8 @@ import androidx.room.RoomDatabase
         LocalAvailabilityEntity::class,
         LocalInjuryEntity::class,
     ],
-    version = 4,
-    exportSchema = false,
+    version = 5,
+    exportSchema = true,
 )
 abstract class Player360Database : RoomDatabase() {
     abstract fun syncMetaDao(): SyncMetaDao

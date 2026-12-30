@@ -32,7 +32,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w411dp-h891dp", application = Application::class)
+@Config(sdk = [34], qualifiers = "w411dp-h2400dp", application = Application::class)
 class ProfileScreensTest {
     @get:Rule
     val compose = createComposeRule()
@@ -103,8 +103,75 @@ class ProfileScreensTest {
         }
         compose.onNodeWithTag("availability-conflict").assertExists()
         compose.onNodeWithText("Availability was updated by another coach.").assertExists()
-        compose.onNodeWithTag("injury-injury-1").assertExists()
+        compose.onNodeWithTag("injury-injury-1").assertIsDisplayed()
         saveScreenshot("profile-conflict-and-injury")
+        saveHardeningScreenshot("medical-injury-visible")
+    }
+
+    @Test
+    fun medicalInjuryFormIsVisibleWhenEditingIsAllowed() {
+        val snapshot = snapshot(canSeeMedical = true).copy(
+            canEditMedical = true,
+            injuries = listOf(
+                InjuryHistoryDto(
+                    id = "injury-1",
+                    playerId = "player-1",
+                    occurredOn = "2026-12-20",
+                    severity = "moderate",
+                    status = "rehab",
+                    notes = "Hamstring tightness",
+                    expectedReturnOn = "2027-01-10",
+                ),
+            ),
+        )
+        compose.setContent {
+            Player360Theme {
+                PlayerProfileScreen(
+                    state = ProfileUiState(loading = false, snapshot = snapshot, statuses = listOf("available")),
+                    onRefresh = {},
+                    onAvailability = { _, _ -> },
+                    onInjury = { _, _ -> },
+                    onKeepServerAvailability = {},
+                    onRetryAvailability = {},
+                    onKeepServerInjury = {},
+                    onStartEvaluation = {},
+                    onEvaluationValue = {},
+                    onEvaluationNotes = {},
+                    onSubmitEvaluation = {},
+                    onCancelEvaluation = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Injuries").assertIsDisplayed()
+        compose.onNodeWithTag("injury-injury-1").assertIsDisplayed()
+        compose.onNodeWithText("Hamstring tightness").assertIsDisplayed()
+        compose.onNodeWithTag("injury-minor").assertIsDisplayed()
+        saveHardeningScreenshot("medical-injury-form")
+    }
+
+    @Test
+    fun medicalSectionStaysHiddenWithoutMedicalAccess() {
+        compose.setContent {
+            Player360Theme {
+                PlayerProfileScreen(
+                    state = ProfileUiState(loading = false, snapshot = snapshot(canSeeMedical = false), statuses = listOf("available")),
+                    onRefresh = {},
+                    onAvailability = { _, _ -> },
+                    onInjury = { _, _ -> },
+                    onKeepServerAvailability = {},
+                    onRetryAvailability = {},
+                    onKeepServerInjury = {},
+                    onStartEvaluation = {},
+                    onEvaluationValue = {},
+                    onEvaluationNotes = {},
+                    onSubmitEvaluation = {},
+                    onCancelEvaluation = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Availability").assertIsDisplayed()
+        compose.onNodeWithText("Injuries").assertDoesNotExist()
+        saveHardeningScreenshot("medical-hidden-without-access")
     }
 
     @Test
@@ -210,6 +277,15 @@ class ProfileScreensTest {
             File(dir, "$name.png").outputStream().use { out ->
                 bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
+        }
+    }
+
+    private fun saveHardeningScreenshot(name: String) {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val dir = File("/cursor/stores/bc-603e4285-1357-483c-b2ba-f4dbd1b56cb5/media/hardening")
+        dir.mkdirs()
+        File(dir, "$name.png").outputStream().use { out ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
         }
     }
 }

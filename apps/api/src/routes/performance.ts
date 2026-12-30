@@ -143,7 +143,7 @@ export function registerPerformanceRoutes(tenant: Router) {
     }
   });
 
-  tenant.get('/option-sets', configRead, async (req, res, next) => {
+  tenant.get('/option-sets', requireAnyPermission('config.view', 'performance.view', 'performance.administer', 'injuries.view', 'injuries.edit', 'medical.view'), async (req, res, next) => {
     try {
       res.json(await config.listOptionSets(req.tenant!));
     } catch (error) {

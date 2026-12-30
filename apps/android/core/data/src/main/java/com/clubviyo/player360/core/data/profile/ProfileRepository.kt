@@ -124,6 +124,18 @@ class ProfileRepository @Inject constructor(
         val gate = featureAccess.current()
         val db = databaseProvider.currentOrNull() ?: return emptySnapshot(playerId)
         medicalCache.enforce(db, medicalCache.canSeeMedical(gate))
+        if (!gate.canReadCache()) {
+            val pendingInjuries = if (medicalCache.canSeeMedical(gate)) {
+                db.localInjuryDao().forPlayer(playerId).filter { it.pending || it.conflictJson != null }
+            } else {
+                emptyList()
+            }
+            return emptySnapshot(playerId).copy(
+                injuryPending = pendingInjuries,
+                availabilityPending = db.localAvailabilityDao().get(playerId)?.pending == true,
+                canSeeMedical = medicalCache.canSeeMedical(gate),
+            )
+        }
         val player = db.playerCacheDao().get(playerId)?.json?.let {
             runCatching { json.decodeFromString<PlayerSyncDto>(it) }.getOrNull()
         }
@@ -181,6 +193,8 @@ class ProfileRepository @Inject constructor(
     }
 
     suspend fun recordAvailability(playerId: String, status: String, notes: String?): String {
+        val gate = featureAccess.current()
+        if (!gate.canReadCache()) error("Cached player data expired. Connect to refresh. Unsent recordings are kept.")
         val db = databaseProvider.currentOrNull() ?: error("Open a user/club database before recording work.")
         val player = db.playerCacheDao().get(playerId)
         val timezone = featureAccess.current().context?.club?.timezone

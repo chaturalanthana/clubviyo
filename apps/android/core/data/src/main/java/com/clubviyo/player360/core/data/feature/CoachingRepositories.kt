@@ -160,6 +160,7 @@ class AttendanceRepository @Inject constructor(
     private val databaseProvider: DatabaseProvider,
     private val json: Json,
     private val syncScheduler: SyncScheduler,
+    private val featureAccess: FeatureAccess,
 ) {
     fun observeSessions(squadId: String) =
         databaseProvider.currentOrNull()?.sessionCacheDao()?.observeSquad(squadId)
@@ -224,6 +225,8 @@ class AttendanceRepository @Inject constructor(
         status: String,
         remarks: String?,
     ): String {
+        val gate = featureAccess.current()
+        if (!gate.canReadCache()) error("Session cache expired. Connect to refresh. Unsent recordings are kept.")
         val db = databaseProvider.currentOrNull()
             ?: error("Open a user/club database before recording work.")
         val clientTransactionId = UUID.randomUUID().toString()
