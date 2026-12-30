@@ -22,7 +22,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 875–879). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 890–918).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 907–911). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 924–952).
 
 Live check: player detail included both `photoData` and `documents`.
 
@@ -45,7 +45,7 @@ Deleting an in-use registry record, such as a player position assigned to a play
 
 ### Config pull omits scoring fields
 
-Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 143–159). Offline scoring cannot be reconstructed from the config pull alone.
+Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 145–161). Offline scoring cannot be reconstructed from the config pull alone.
 
 ### Match Day needs a template that fits the squad's sport
 
@@ -57,17 +57,17 @@ Match events now need `parameterVersionId` or `eventCode`. Events stored without
 
 ### Club time zone cannot be updated
 
-`GET /v1/settings/club` returns `timeZone`. `updateClubSettingsSchema` does not accept `timeZone` (`packages/shared/src/master-data.ts` lines 132–148).
+`GET /v1/settings/club` returns `timeZone`. `updateClubSettingsSchema` does not accept `timeZone` (`packages/shared/src/master-data.ts` lines 133–149).
 
 Live check: `PATCH /v1/settings/club` with `{"timeZone":"UTC"}` returned `400` `VALIDATION_FAILED`.
 
 ### Dashboard counts use fixed status codes
 
-Attendance rates count only status `present` (`apps/api/src/services/performance.ts` line 181; `apps/api/src/services/club.ts` lines 1844 and 2091). The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts` lines 196 and 223). A club can add other status codes. Those codes do not change these counts.
+Attendance rates count only status `present` (`apps/api/src/services/performance.ts` line 183; `apps/api/src/services/club.ts` lines 1886 and 2133). The coaching dashboard counts a player available only when the latest availability code is `available`, and counts an injury only when status is `open` (`apps/api/src/services/performance.ts` lines 198 and 225). A club can add other status codes. Those codes do not change these counts.
 
 ### Other contract notes
 
-- `hasMore` is always `false` on config and squad pulls (`apps/api/src/services/sync.ts` lines 189 and 359).
+- `hasMore` is always `false` on config and squad pulls (`apps/api/src/services/sync.ts` lines 191 and 361).
 - Player search matches `searchText`, which is the player name.
 - Coaching dashboard `squadId` is checked in the service, not as a Zod query schema. A missing or malformed value returns `400`.
 - `GET /v1/players` still returns medical and guardian fields, redacted without `medical.view`.
@@ -76,7 +76,7 @@ Attendance rates count only status `present` (`apps/api/src/services/performance
 
 ### Dashboard upcoming fixtures omit the opponent
 
-`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 236–244). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 436). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
+`GET /v1/coaching/dashboard` returns each upcoming fixture as `{ id, kickoffAt, homeAway, status }` (`apps/api/src/services/performance.ts` lines 238–246). The phone fills the opponent by calling `GET /v1/fixtures` and `GET /v1/opposition-teams` (`CoachingRepositories.kt` lines 100–117). `GET /v1/fixtures` requires `fixtures.view` (`apps/api/src/app.ts` line 441). A caller who can open the dashboard with `performance.view` and cannot list fixtures gets no opponent name from that lookup.
 
 Live check: the dashboard payload for the seeded squad listed upcoming fixtures with no opponent fields. `GET /v1/fixtures` and `GET /v1/opposition-teams` both returned `200`.
 
