@@ -181,6 +181,51 @@ interface DashboardCacheDao {
 }
 
 @Dao
+interface MatchEventCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(rows: List<CachedMatchEventEntity>)
+
+    @Query("SELECT * FROM cached_match_events WHERE fixtureId = :fixtureId")
+    fun observeFixture(fixtureId: String): Flow<List<CachedMatchEventEntity>>
+
+    @Query("SELECT * FROM cached_match_events WHERE fixtureId = :fixtureId")
+    suspend fun forFixture(fixtureId: String): List<CachedMatchEventEntity>
+
+    @Query("DELETE FROM cached_match_events WHERE fixtureId = :fixtureId")
+    suspend fun clearFixture(fixtureId: String)
+}
+
+@Dao
+interface MatchRecorderCacheDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun put(entity: CachedMatchRecordersEntity)
+
+    @Query("SELECT * FROM cached_match_recorders WHERE fixtureId = :fixtureId")
+    fun observe(fixtureId: String): Flow<CachedMatchRecordersEntity?>
+
+    @Query("SELECT * FROM cached_match_recorders WHERE fixtureId = :fixtureId")
+    suspend fun get(fixtureId: String): CachedMatchRecordersEntity?
+}
+
+@Dao
+interface LocalMatchEventDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(row: LocalMatchEventEntity)
+
+    @Query("SELECT * FROM local_match_events WHERE fixtureId = :fixtureId ORDER BY createdAtEpochMs ASC")
+    fun observeFixture(fixtureId: String): Flow<List<LocalMatchEventEntity>>
+
+    @Query("SELECT * FROM local_match_events WHERE fixtureId = :fixtureId ORDER BY createdAtEpochMs ASC")
+    suspend fun forFixture(fixtureId: String): List<LocalMatchEventEntity>
+
+    @Query("SELECT * FROM local_match_events WHERE clientTransactionId = :id")
+    suspend fun byTransaction(id: String): LocalMatchEventEntity?
+
+    @Query("UPDATE local_match_events SET pending = 0, serverId = COALESCE(:serverId, serverId) WHERE clientTransactionId = :id")
+    suspend fun markSettled(id: String, serverId: String?)
+}
+
+@Dao
 interface OutboxDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: OutboxEntity)

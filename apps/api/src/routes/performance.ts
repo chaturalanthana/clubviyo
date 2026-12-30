@@ -419,7 +419,7 @@ export function registerPerformanceRoutes(tenant: Router) {
   );
   tenant.post(
     '/performance-events/:id/reverse',
-    requirePermission('performance.edit'),
+    requireAnyPermission('performance.create', 'performance.edit'),
     validateParams(uuidIdParamSchema),
     validateBody(reverseMatchEventSchema),
     async (req, res, next) => {

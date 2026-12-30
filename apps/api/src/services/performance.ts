@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { SubmitAssessment, SubmitMatchEvent } from '@cluberp/shared';
+import { hasPermission, type SubmitAssessment, type SubmitMatchEvent } from '@cluberp/shared';
 import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { TenantContext } from '../context/tenant.js';
 import {
@@ -616,6 +616,12 @@ export async function reverseMatchEventInTx(
     if (!original) throw Errors.notFound('Event not found.');
     await requireFixture(tx, ctx, original.fixtureId);
     await requireRecorder(tx, ctx, original.fixtureId);
+    const canEdit = hasPermission(ctx.permissions, 'performance.edit');
+    const canUndoOwn =
+      hasPermission(ctx.permissions, 'performance.create') && original.recordedBy === ctx.userId;
+    if (!canEdit && !canUndoOwn) {
+      throw Errors.forbidden('You can reverse only events you recorded, unless you have performance.edit.');
+    }
     if (original.eventKind === 'reversal') throw Errors.invalidState('A reversal cannot be reversed.');
     const [already] = await tx
       .select({ id: matchPerformanceEvents.id })

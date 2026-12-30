@@ -19,6 +19,7 @@ object Destinations {
     const val REGISTRY = "registry"
     const val ASSESSMENTS = "assessments"
     const val MATCH_DAY = "match-day"
+    const val MATCH_DAY_FIXTURE = "match-day/{fixtureId}"
     const val PROFILE = "profile"
     const val PLAYER_PROFILE = "profile/{playerId}"
 
@@ -41,6 +42,8 @@ object Destinations {
         }
 
     fun attendanceSession(sessionId: String) = "attendance/$sessionId"
+
+    fun matchDayFixture(fixtureId: String) = "match-day/$fixtureId"
 
     fun playerProfile(playerId: String) = "profile/$playerId"
 }
