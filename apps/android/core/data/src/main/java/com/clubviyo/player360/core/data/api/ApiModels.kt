@@ -340,11 +340,53 @@ data class TransactionResultDto(
     val serverId: String? = null,
     val error: TransactionErrorDto? = null,
     val conflict: TransactionConflictDto? = null,
+    val originalStatus: String? = null,
 )
 
 @Serializable
 data class SyncTransactionsResponse(
     val results: List<TransactionResultDto> = emptyList(),
+)
+
+@Serializable
+data class UpcomingFixtureDto(
+    val id: String,
+    val kickoffAt: String,
+    val homeAway: String = "home",
+    val status: String = "scheduled",
+)
+
+@Serializable
+data class DashboardInjuryDto(
+    val id: String,
+    val playerId: String,
+    val playerName: String = "",
+    val occurredOn: String,
+    val status: String = "open",
+)
+
+@Serializable
+data class CoachingDashboardResponse(
+    val squadId: String,
+    val squadName: String,
+    val playerCount: Int = 0,
+    val availableCount: Int = 0,
+    val unavailableCount: Int = 0,
+    val attendanceRate: Int = 0,
+    val averageAssessmentScore: Double = 0.0,
+    val assessmentCount: Int = 0,
+    val injuredCount: Int? = null,
+    val upcomingFixtures: List<UpcomingFixtureDto> = emptyList(),
+    val recentInjuries: List<DashboardInjuryDto> = emptyList(),
+)
+
+@Serializable
+data class AttendanceUpsertPayload(
+    val sessionId: String,
+    val playerId: String,
+    val status: String,
+    val remarks: String? = null,
+    val expectedUpdatedAt: String? = null,
 )
 
 object ApiHeaders {

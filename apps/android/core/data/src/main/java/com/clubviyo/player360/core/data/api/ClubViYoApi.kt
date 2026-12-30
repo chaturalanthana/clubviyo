@@ -39,4 +39,7 @@ interface Player360Api {
 
     @POST("v1/sync/transactions")
     suspend fun syncTransactions(@Body body: SyncTransactionsRequest): Response<SyncTransactionsResponse>
+
+    @GET("v1/coaching/dashboard")
+    suspend fun coachingDashboard(@Query("squadId") squadId: String): Response<CoachingDashboardResponse>
 }

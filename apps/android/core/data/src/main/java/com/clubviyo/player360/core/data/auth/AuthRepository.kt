@@ -13,6 +13,7 @@ import com.clubviyo.player360.core.data.db.DatabaseProvider
 import com.clubviyo.player360.core.data.sync.SyncScheduler
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import retrofit2.Response
 
@@ -127,6 +128,12 @@ class AuthRepository @Inject constructor(
             databaseProvider.open(user.id, tenantId)
             context = runCatching { fetchContext() }.getOrNull()
             if (context != null) {
+                databaseProvider.currentOrNull()?.contextDao()?.put(
+                    com.clubviyo.player360.core.data.db.CachedContextEntity(
+                        json = json.encodeToString(MeContextResponse.serializer(), context),
+                        fetchedAtEpochMs = System.currentTimeMillis(),
+                    ),
+                )
                 sessionStore.markServerCheck(System.currentTimeMillis())
                 syncScheduler.enqueuePeriodic()
                 syncScheduler.enqueueNow()

@@ -267,13 +267,23 @@ private fun HomeShell(
             modifier = Modifier.padding(padding),
         ) {
             composable(Destinations.DASHBOARD) {
-                PlaceholderScreen("Dashboard", "Coach dashboard KPIs arrive in a later milestone.")
+                com.clubviyo.player360.feature.DashboardRoute()
             }
             composable(Destinations.ATTENDANCE) {
-                PlaceholderScreen("Attendance", "Attendance recording arrives in a later milestone.")
+                com.clubviyo.player360.feature.AttendanceRoute(
+                    onOpenSession = { sessionId -> navController.navigate(Destinations.attendanceSession(sessionId)) },
+                    onOpenConflicts = { navController.navigate(Destinations.ATTENDANCE_CONFLICT) },
+                )
+            }
+            composable(Destinations.ATTENDANCE_SESSION) { entry ->
+                val sessionId = entry.arguments?.getString("sessionId").orEmpty()
+                com.clubviyo.player360.feature.AttendanceSessionRoute(sessionId)
+            }
+            composable(Destinations.ATTENDANCE_CONFLICT) {
+                com.clubviyo.player360.feature.AttendanceConflictRoute()
             }
             composable(Destinations.REGISTRY) {
-                PlaceholderScreen("Player registry", "Squad lists and player search arrive in a later milestone.")
+                com.clubviyo.player360.feature.RegistryRoute()
             }
             composable(Destinations.ASSESSMENTS) {
                 PlaceholderScreen("Assessments", FormsModule.STATUS)

@@ -14,13 +14,15 @@ object Destinations {
     const val HOME = "home"
     const val DASHBOARD = "dashboard"
     const val ATTENDANCE = "attendance"
+    const val ATTENDANCE_SESSION = "attendance/{sessionId}"
+    const val ATTENDANCE_CONFLICT = "attendance-conflict"
     const val REGISTRY = "registry"
     const val ASSESSMENTS = "assessments"
     const val MATCH_DAY = "match-day"
     const val PROFILE = "profile"
 
     val featureDestinations = listOf(
-        AppDestination(DASHBOARD, "Dashboard", "dashboard.view"),
+        AppDestination(DASHBOARD, "Dashboard", "performance.view"),
         AppDestination(ATTENDANCE, "Attendance", "training.view"),
         AppDestination(REGISTRY, "Players", "players.view"),
         AppDestination(ASSESSMENTS, "Assess", "players.view"),
@@ -30,6 +32,12 @@ object Destinations {
 
     fun visibleFeatures(permissions: Collection<String>): List<AppDestination> =
         featureDestinations.filter { destination ->
-            destination.permission == null || Permissions.has(permissions, destination.permission)
+            when (destination.route) {
+                DASHBOARD -> Permissions.has(permissions, "performance.view") ||
+                    Permissions.has(permissions, "dashboard.view")
+                else -> destination.permission == null || Permissions.has(permissions, destination.permission)
+            }
         }
+
+    fun attendanceSession(sessionId: String) = "attendance/$sessionId"
 }

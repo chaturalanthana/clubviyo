@@ -4,7 +4,7 @@ Native offline-first coach app. Package `com.clubviyo.player360`, minSdk 26.
 
 ## Modules
 
-- `:app` — login, forced password change, permission-based navigation, placeholder destinations
+- `:app` — login, forced password change, permission-based navigation, coach dashboard, player registry and attendance
 - `:core:data` — Retrofit API, encrypted session/cookie storage, SQLCipher Room, outbox, WorkManager sync
 - `:core:forms` — module reserved for the metadata form engine
 - `:core:designsystem` — navy/lime Material 3 theme and the original ClubViYo logo files
@@ -33,7 +33,7 @@ cd apps/android
 
 The debug APK is `app/build/outputs/apk/debug/app-debug.apk`. The debug API base URL is `http://10.0.2.2:3001/` (emulator loopback to the host). Seeded club login: `clubadmin@cluberp.local` / `ClubERP!club1`.
 
-`/v1/me/context` and `/v1/sync/*` are specified in the Player 360 sync contract and are not on the current API yet. Login, refresh, logout and forced password change use the existing `/v1/auth` endpoints.
+`GET /v1/me/context`, `GET /v1/coaching/dashboard`, `GET /v1/players/:id/photo`, `GET /v1/sync/config`, `GET /v1/sync/squads/:id` and `POST /v1/sync/transactions` are on the current API. Login, refresh, logout and forced password change use the existing `/v1/auth` endpoints. Attendance writes go to Room first, then the outbox. Incremental pulls store the previous `serverTime` as `since`. `attendance.upsert` sends `expectedUpdatedAt` from the last pulled row.
 
 ## Add a screen
 
