@@ -21,6 +21,7 @@ object Destinations {
     const val MATCH_DAY = "match-day"
     const val MATCH_DAY_FIXTURE = "match-day/{fixtureId}"
     const val PROFILE = "profile"
+    const val PLAYER_PROFILE = "profile/{playerId}"
 
     val featureDestinations = listOf(
         AppDestination(DASHBOARD, "Dashboard", "performance.view"),
@@ -43,4 +44,6 @@ object Destinations {
     fun attendanceSession(sessionId: String) = "attendance/$sessionId"
 
     fun matchDayFixture(fixtureId: String) = "match-day/$fixtureId"
+
+    fun playerProfile(playerId: String) = "profile/$playerId"
 }

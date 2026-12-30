@@ -54,4 +54,7 @@ interface Player360Api {
 
     @GET("v1/fixtures/{id}/performance-events")
     suspend fun matchEvents(@Path("id") fixtureId: String): Response<MatchEventsResponse>
+
+    @GET("v1/players/{id}/performance")
+    suspend fun playerPerformance(@Path("id") playerId: String): Response<PlayerPerformanceResponse>
 }

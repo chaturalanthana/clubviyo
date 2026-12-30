@@ -19,8 +19,10 @@ import com.clubviyo.player360.core.data.db.DatabaseProvider
 import com.clubviyo.player360.core.data.db.OutboxStatus
 import com.clubviyo.player360.core.data.db.Player360Database
 import com.clubviyo.player360.core.data.db.SyncMetaEntity
+import com.clubviyo.player360.core.data.feature.FeatureAccess
 import com.clubviyo.player360.core.data.offline.OfflineAccessPolicy
 import com.clubviyo.player360.core.data.offline.OfflinePolicy
+import com.clubviyo.player360.core.data.profile.MedicalCache
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.encodeToString
@@ -37,6 +39,8 @@ class SyncEngine @Inject constructor(
     private val sessionStore: SessionStore,
     private val databaseProvider: DatabaseProvider,
     private val json: Json,
+    private val medicalCache: MedicalCache,
+    private val featureAccess: FeatureAccess,
 ) {
     suspend fun syncOnce(): SyncRunResult {
         val snap = sessionStore.snapshot()
@@ -60,6 +64,11 @@ class SyncEngine @Inject constructor(
 
             pullConfig(db)
             context.squads.forEach { squad -> pullSquad(db, squad.id) }
+            val gate = featureAccess.current()
+            medicalCache.enforce(db, medicalCache.canSeeMedical(gate))
+        } else {
+            val gate = featureAccess.current()
+            medicalCache.enforce(db, medicalCache.canSeeMedical(gate))
         }
 
         val pending = db.outboxDao().pending()
@@ -127,6 +136,8 @@ class SyncEngine @Inject constructor(
                 OutboxStatus.APPLIED, OutboxStatus.DUPLICATE -> {
                     db.localAttendanceDao().markSettled(result.clientTransactionId)
                     db.localMatchEventDao().markSettled(result.clientTransactionId, result.serverId)
+                    db.localAvailabilityDao().markSettled(result.clientTransactionId)
+                    db.localInjuryDao().markSettled(result.clientTransactionId)
                 }
                 OutboxStatus.CONFLICT -> {
                     val conflictJson = result.conflict?.let {
@@ -134,6 +145,8 @@ class SyncEngine @Inject constructor(
                     }
                     if (conflictJson != null) {
                         db.localAttendanceDao().markConflict(result.clientTransactionId, conflictJson)
+                        db.localAvailabilityDao().markConflict(result.clientTransactionId, conflictJson)
+                        db.localInjuryDao().markConflict(result.clientTransactionId, conflictJson)
                     }
                 }
             }
@@ -182,13 +195,15 @@ class SyncEngine @Inject constructor(
     }
 
     private suspend fun applySquadPull(db: Player360Database, squadId: String, body: SyncSquadResponse) {
+        val canSeeMedical = medicalCache.canSeeMedical(featureAccess.current())
         db.playerCacheDao().upsertAll(
-            body.players.upserts.map { player ->
+            body.players.upserts.map { incoming ->
+                val player = if (canSeeMedical) incoming else incoming.copy(medicalNotes = null)
                 CachedPlayerEntity(
                     id = player.id,
                     squadId = player.squadId ?: squadId,
                     json = json.encodeToString(player),
-                    medical = !player.medicalNotes.isNullOrBlank(),
+                    medical = canSeeMedical && !player.medicalNotes.isNullOrBlank(),
                     updatedAt = player.updatedAt,
                 )
             },
@@ -226,7 +241,11 @@ class SyncEngine @Inject constructor(
         storeSquadCollection(db, squadId, "fixtures", body.fixtures)
         storeSquadCollection(db, squadId, "matchSquad", body.matchSquad)
         storeSquadCollection(db, squadId, "availability", body.availability)
-        storeSquadCollection(db, squadId, "injuries", body.injuries)
+        if (canSeeMedical) {
+            storeSquadCollection(db, squadId, "injuries", body.injuries)
+        } else {
+            db.configCacheDao().deleteLike("squad:$squadId:injuries")
+        }
     }
 
     private suspend fun purgeConfigCollections(db: Player360Database, config: SyncConfigResponse) {

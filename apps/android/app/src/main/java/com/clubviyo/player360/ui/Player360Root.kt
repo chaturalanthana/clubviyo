@@ -245,7 +245,7 @@ private fun HomeShell(
                     destinations.forEach { destination ->
                         NavigationBarItem(
                             selected = current == destination.route ||
-                                current.startsWith("${destination.route}/"),
+                                current?.startsWith("${destination.route}/") == true,
                             onClick = {
                                 navController.navigate(destination.route) {
                                     popUpTo(start) { saveState = true }
@@ -283,7 +283,9 @@ private fun HomeShell(
                 com.clubviyo.player360.feature.AttendanceConflictRoute()
             }
             composable(Destinations.REGISTRY) {
-                com.clubviyo.player360.feature.RegistryRoute()
+                com.clubviyo.player360.feature.RegistryRoute(
+                    onOpenPlayer = { playerId -> navController.navigate(Destinations.playerProfile(playerId)) },
+                )
             }
             composable(Destinations.ASSESSMENTS) {
                 com.clubviyo.player360.assessment.RapidAssessmentRoute()
@@ -298,7 +300,13 @@ private fun HomeShell(
                 com.clubviyo.player360.matchday.MatchDayRecordRoute(fixtureId)
             }
             composable(Destinations.PROFILE) {
-                PlaceholderScreen("Player 360 profile", "Profile, evaluations, injury and availability arrive later.")
+                com.clubviyo.player360.profile.ProfileListRoute(
+                    onOpenPlayer = { playerId -> navController.navigate(Destinations.playerProfile(playerId)) },
+                )
+            }
+            composable(Destinations.PLAYER_PROFILE) { entry ->
+                val playerId = entry.arguments?.getString("playerId").orEmpty()
+                com.clubviyo.player360.profile.PlayerProfileRoute(playerId)
             }
         }
     }

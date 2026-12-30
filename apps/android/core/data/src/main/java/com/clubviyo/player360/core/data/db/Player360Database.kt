@@ -17,8 +17,11 @@ import androidx.room.RoomDatabase
         CachedMatchEventEntity::class,
         CachedMatchRecordersEntity::class,
         LocalMatchEventEntity::class,
+        CachedPerformanceEntity::class,
+        LocalAvailabilityEntity::class,
+        LocalInjuryEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class Player360Database : RoomDatabase() {
@@ -34,4 +37,7 @@ abstract class Player360Database : RoomDatabase() {
     abstract fun matchEventCacheDao(): MatchEventCacheDao
     abstract fun matchRecorderCacheDao(): MatchRecorderCacheDao
     abstract fun localMatchEventDao(): LocalMatchEventDao
+    abstract fun performanceCacheDao(): PerformanceCacheDao
+    abstract fun localAvailabilityDao(): LocalAvailabilityDao
+    abstract fun localInjuryDao(): LocalInjuryDao
 }

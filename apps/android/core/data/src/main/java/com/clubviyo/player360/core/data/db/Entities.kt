@@ -116,6 +116,44 @@ data class LocalMatchEventEntity(
     val createdAtEpochMs: Long,
 )
 
+@Entity(tableName = "cached_performance")
+data class CachedPerformanceEntity(
+    @PrimaryKey val playerId: String,
+    val json: String,
+    val fetchedAtEpochMs: Long,
+)
+
+@Entity(tableName = "local_availability")
+data class LocalAvailabilityEntity(
+    @PrimaryKey val playerId: String,
+    val squadId: String?,
+    val status: String,
+    val effectiveOn: String,
+    val notes: String?,
+    val serverId: String?,
+    val expectedUpdatedAt: String?,
+    val clientTransactionId: String,
+    val pending: Boolean,
+    val conflictJson: String?,
+    val updatedAtEpochMs: Long,
+)
+
+@Entity(tableName = "local_injuries")
+data class LocalInjuryEntity(
+    @PrimaryKey val clientTransactionId: String,
+    val playerId: String,
+    val squadId: String?,
+    val injuryId: String?,
+    val occurredOn: String,
+    val severity: String,
+    val notes: String?,
+    val status: String,
+    val expectedUpdatedAt: String?,
+    val pending: Boolean,
+    val conflictJson: String?,
+    val updatedAtEpochMs: Long,
+)
+
 object OutboxStatus {
     const val PENDING = "pending"
     const val IN_FLIGHT = "in_flight"
