@@ -4,7 +4,7 @@ import com.clubviyo.player360.core.data.api.MatchEventDto
 import com.clubviyo.player360.core.data.api.ParameterDto
 import com.clubviyo.player360.core.data.api.TemplateDefinitionDto
 import com.clubviyo.player360.core.data.api.TemplateDto
-import com.clubviyo.player360.core.data.api.TemplateParameterDto
+import com.clubviyo.player360.core.data.api.TemplateParameterRefDto
 import com.clubviyo.player360.core.data.db.LocalMatchEventEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -52,8 +52,8 @@ class MatchDayCountsTest {
             sportId = "sport-cricket",
             definition = TemplateDefinitionDto(
                 parameters = listOf(
-                    TemplateParameterDto("p-runs", "pv-runs", sortOrder = 1),
-                    TemplateParameterDto("p-wicket", "pv-wicket", sortOrder = 2),
+                    TemplateParameterRefDto("p-runs", "pv-runs", sortOrder = 1),
+                    TemplateParameterRefDto("p-wicket", "pv-wicket", sortOrder = 2),
                 ),
             ),
         )

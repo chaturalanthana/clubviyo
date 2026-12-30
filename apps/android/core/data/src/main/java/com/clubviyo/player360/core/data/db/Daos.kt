@@ -67,6 +67,15 @@ interface ConfigCacheDao {
 
     @Query("SELECT * FROM cached_config WHERE collection = :collection")
     fun observe(collection: String): Flow<CachedConfigEntity?>
+
+    @Query("SELECT * FROM cached_config WHERE collection LIKE :prefix || '%'")
+    suspend fun listPrefix(prefix: String): List<CachedConfigEntity>
+
+    @Query("SELECT * FROM cached_config WHERE collection LIKE :prefix || '%'")
+    fun observePrefix(prefix: String): Flow<List<CachedConfigEntity>>
+
+    @Query("DELETE FROM cached_config WHERE collection = :collection")
+    suspend fun delete(collection: String)
 }
 
 @Dao

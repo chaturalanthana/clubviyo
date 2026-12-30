@@ -51,7 +51,6 @@ import com.clubviyo.player360.core.designsystem.component.PlaceholderScreen
 import com.clubviyo.player360.core.designsystem.component.Player360PrimaryButton
 import com.clubviyo.player360.core.designsystem.component.Player360TextField
 import com.clubviyo.player360.core.designsystem.theme.Navy900
-import com.clubviyo.player360.core.forms.FormsModule
 import com.clubviyo.player360.navigation.Destinations
 
 @Composable
@@ -287,7 +286,7 @@ private fun HomeShell(
                 com.clubviyo.player360.feature.RegistryRoute()
             }
             composable(Destinations.ASSESSMENTS) {
-                PlaceholderScreen("Assessments", FormsModule.STATUS)
+                com.clubviyo.player360.assessment.RapidAssessmentRoute()
             }
             composable(Destinations.MATCH_DAY) {
                 com.clubviyo.player360.matchday.MatchDayListRoute(
