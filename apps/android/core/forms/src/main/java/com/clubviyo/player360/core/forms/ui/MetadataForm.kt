@@ -7,16 +7,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -65,7 +62,7 @@ fun MetadataField(
         Text("${field.name}$unit", style = MaterialTheme.typography.titleMedium)
         when (field.type) {
             FieldType.NUMBER, FieldType.INTEGER -> {
-                val text = value?.numericValue?.let { number ->
+                val text = value?.textValue ?: value?.numericValue?.let { number ->
                     if (field.type == FieldType.INTEGER) number.toInt().toString() else number.toString()
                 }.orEmpty()
                 OutlinedTextField(
@@ -96,15 +93,20 @@ fun MetadataField(
                 )
             }
             FieldType.BOOLEAN -> {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (value?.booleanValue == true) "Yes" else "No")
-                    Switch(
-                        checked = value?.booleanValue == true,
-                        onCheckedChange = { checked ->
-                            onValueChange(FormValue(field.parameterId, booleanValue = checked))
-                        },
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = value?.booleanValue == true,
+                        onClick = { onValueChange(FormValue(field.parameterId, booleanValue = true)) },
                         enabled = enabled,
-                        modifier = Modifier.padding(start = 12.dp).testTag("input-${field.parameterId}"),
+                        label = { Text("Yes") },
+                        modifier = Modifier.testTag("input-${field.parameterId}"),
+                    )
+                    FilterChip(
+                        selected = value?.booleanValue == false,
+                        onClick = { onValueChange(FormValue(field.parameterId, booleanValue = false)) },
+                        enabled = enabled,
+                        label = { Text("No") },
+                        modifier = Modifier.testTag("boolean-no-${field.parameterId}"),
                     )
                 }
             }

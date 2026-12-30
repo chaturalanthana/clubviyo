@@ -178,7 +178,24 @@ data class ParameterDto(
     val valueType: String,
     val unitId: String? = null,
     val optionSetId: String? = null,
+    val sportId: String? = null,
+    val status: String = "active",
+    val minValue: Double? = null,
+    val maxValue: Double? = null,
     val updatedAt: String? = null,
+)
+
+@Serializable
+data class TemplateParameterRefDto(
+    val parameterId: String,
+    val parameterVersionId: String = "",
+    val required: Boolean = false,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class TemplateDefinitionDto(
+    val parameters: List<TemplateParameterRefDto> = emptyList(),
 )
 
 @Serializable
@@ -190,6 +207,8 @@ data class TemplateDto(
     val versionId: String,
     val version: Int,
     val sportId: String? = null,
+    val status: String = "active",
+    val definition: TemplateDefinitionDto = TemplateDefinitionDto(),
     val updatedAt: String? = null,
 )
 
@@ -387,6 +406,26 @@ data class AttendanceUpsertPayload(
     val status: String,
     val remarks: String? = null,
     val expectedUpdatedAt: String? = null,
+)
+
+@Serializable
+data class AssessmentValuePayload(
+    val parameterId: String,
+    val parameterVersionId: String? = null,
+    val numericValue: Double? = null,
+    val textValue: String? = null,
+    val booleanValue: Boolean? = null,
+    val optionItemId: String? = null,
+)
+
+@Serializable
+data class AssessmentSubmitPayload(
+    val id: String? = null,
+    val templateVersionId: String,
+    val playerId: String,
+    val notes: String? = null,
+    val recordedAt: String? = null,
+    val values: List<AssessmentValuePayload>,
 )
 
 object ApiHeaders {
