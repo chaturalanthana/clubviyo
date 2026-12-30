@@ -25,7 +25,6 @@ function newFamilyMember(): FamilyMember {
     email: '',
   };
 }
-import { DeleteActionButton } from '../row-actions.js';
 
 type SectionKey = 'basic' | 'documents' | 'family';
 
@@ -62,7 +61,7 @@ const DOCUMENT_CATEGORIES = [
   'Other',
 ];
 
-function formatBytes(bytes: number) {
+function _formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -74,11 +73,11 @@ export function PlayerFormPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const photoInputRef = useRef<HTMLInputElement>(null);
-  const docInputRef = useRef<HTMLInputElement>(null);
+  const _docInputRef = useRef<HTMLInputElement>(null);
 
   const [section, setSection] = useState<SectionKey>('basic');
-  const [docCategory, setDocCategory] = useState(DOCUMENT_CATEGORIES[0]!);
-  const [draggingDoc, setDraggingDoc] = useState(false);
+  const [docCategory, _setDocCategory] = useState(DOCUMENT_CATEGORIES[0]!);
+  const [_draggingDoc, _setDraggingDoc] = useState(false);
 
   const [form, setForm] = useState({
     firstName: '',
@@ -209,7 +208,7 @@ export function PlayerFormPage() {
     reader.readAsDataURL(file);
   };
 
-  const addDocuments = (files: FileList | File[]) => {
+  const _addDocuments = (files: FileList | File[]) => {
     const list = Array.from(files);
     for (const file of list) {
       if (file.size > 4 * 1024 * 1024) {

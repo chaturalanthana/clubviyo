@@ -16,6 +16,14 @@ export const playerDocumentSchema = z.object({
 
 export type PlayerDocument = z.infer<typeof playerDocumentSchema>;
 
+export const playerFamilyMemberSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  relationship: z.string(),
+  phone: z.string(),
+  email: z.string(),
+});
+
 export const playerSchema = z.object({
   firstName: z.string().trim().min(1).max(80),
   lastName: z.string().trim().min(1).max(80),
@@ -28,6 +36,7 @@ export const playerSchema = z.object({
   guardianName: optionalText,
   guardianPhone: optionalText,
   guardianEmail: z.string().email().nullable().optional().or(z.literal('')),
+  familyMembers: z.array(playerFamilyMemberSchema).optional(),
   phone: optionalText,
   email: z.string().email().nullable().optional().or(z.literal('')),
   photoData: z.string().nullable().optional(),
@@ -49,6 +58,7 @@ export const staffSchema = z.object({
   phone: optionalText,
   email: z.string().email().nullable().optional().or(z.literal('')),
   squadIds: z.array(z.string().uuid()).optional(),
+  userId: z.string().uuid().nullable().optional(),
   documents: z.array(playerDocumentSchema).optional(),
   status: recordStatusSchema.optional(),
 });

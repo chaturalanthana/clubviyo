@@ -7,6 +7,8 @@ import { getDb } from '../db/client.js';
 import { tenants } from '../db/schema/tenants.js';
 import { Errors } from '../errors/app-error.js';
 import { findMembershipWithPermissions } from '../repositories/rbac.js';
+import { withTenantTransaction } from '../db/tenant-tx.js';
+import { loadSquadAccess } from '../services/access.js';
 
 declare global {
   namespace Express {
@@ -49,6 +51,8 @@ export async function resolveTenant(req: Request, _res: Response, next: NextFunc
         userId: req.auth.userId,
         sessionId: req.auth.sessionId,
         permissions: new Set(catalogPermissionKeys() as PermissionKey[]),
+        squadScope: 'all',
+        assignedSquadIds: null,
         correlationId,
         actorIp: requestMeta?.clientIp,
         actorUserAgent: requestMeta?.userAgent,
@@ -65,11 +69,14 @@ export async function resolveTenant(req: Request, _res: Response, next: NextFunc
       next(Errors.tenantInvalid());
       return;
     }
+    const squadAccess = await withTenantTransaction(tenantId, (tx) => loadSquadAccess(tx, tenantId, req.auth!.userId));
     const tenant: TenantContext = {
       tenantId,
       userId: req.auth.userId,
       sessionId: req.auth.sessionId,
       permissions: new Set(membership.permissions as PermissionKey[]),
+      squadScope: squadAccess.scope,
+      assignedSquadIds: squadAccess.squadIds,
       correlationId,
       actorIp: requestMeta?.clientIp,
       actorUserAgent: requestMeta?.userAgent,

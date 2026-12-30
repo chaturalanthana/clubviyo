@@ -60,6 +60,7 @@ export async function findMembershipWithPermissions(userId: string, tenantId: st
       tenantName: tenants.name,
       roleId: memberships.roleId,
       status: memberships.status,
+      squadScope: memberships.squadScope,
     })
     .from(memberships)
     .innerJoin(tenants, eq(tenants.id, memberships.tenantId))

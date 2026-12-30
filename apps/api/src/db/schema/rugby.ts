@@ -89,6 +89,7 @@ export const staff = pgTable(
     firstName: text('first_name').notNull(),
     lastName: text('last_name').notNull(),
     staffRoleId: uuid('staff_role_id').references(() => staffRoles.id),
+    userId: uuid('user_id'),
     phone: text('phone'),
     email: text('email'),
     documents: jsonb('documents').$type<Record<string, unknown>[]>().notNull().default([]),

@@ -18,6 +18,7 @@ export const PermissionScope = {
   fixtures: 'fixtures',
   training: 'training',
   injuries: 'injuries',
+  medical: 'medical',
   members: 'members',
   income: 'income',
   expenses: 'expenses',
@@ -84,6 +85,13 @@ export const ACCESS_GROUPS: AccessGroupDefinition[] = [
       { id: 'fixtures', scope: 'fixtures', label: 'Fixtures', description: 'Matches, squads, and results', actions: crud },
       { id: 'training', scope: 'training', label: 'Training', description: 'Sessions and attendance', actions: crud },
       { id: 'injuries', scope: 'injuries', label: 'Injuries', description: 'Injury register and clearance', actions: crud },
+      {
+        id: 'medical',
+        scope: 'medical',
+        label: 'Medical',
+        description: 'Medical notes, guardian details, and injury history',
+        actions: ['view', 'edit'],
+      },
     ],
   },
   {

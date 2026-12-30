@@ -29,6 +29,12 @@ export default tseslint.config(
     },
   },
   {
+    files: ['apps/api/src/middleware/*.ts'],
+    rules: {
+      '@typescript-eslint/no-namespace': 'off',
+    },
+  },
+  {
     files: ['**/*.{ts,tsx}'],
     plugins: { 'react-hooks': reactHooks },
     rules: {

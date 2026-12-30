@@ -36,7 +36,7 @@ const DOCUMENT_CATEGORIES = [
   'Other',
 ];
 
-function formatBytes(bytes: number) {
+function _formatBytes(bytes: number) {
   if (!bytes || bytes < 1024) return `${bytes || 0} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
@@ -47,10 +47,10 @@ export function StaffFormPage() {
   const isEdit = Boolean(id);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const docInputRef = useRef<HTMLInputElement | null>(null);
+  const _docInputRef = useRef<HTMLInputElement | null>(null);
 
   const [section, setSection] = useState<SectionKey>('basic');
-  const [docCategory, setDocCategory] = useState(DOCUMENT_CATEGORIES[0]!);
+  const [docCategory, _setDocCategory] = useState(DOCUMENT_CATEGORIES[0]!);
   const [hydratedId, setHydratedId] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -123,7 +123,7 @@ export function StaffFormPage() {
     },
   });
 
-  const onDocumentsSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const _onDocumentsSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (!files.length) return;
