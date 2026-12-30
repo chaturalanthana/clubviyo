@@ -245,7 +245,8 @@ private fun HomeShell(
                 NavigationBar {
                     destinations.forEach { destination ->
                         NavigationBarItem(
-                            selected = current == destination.route,
+                            selected = current == destination.route ||
+                                current.startsWith("${destination.route}/"),
                             onClick = {
                                 navController.navigate(destination.route) {
                                     popUpTo(start) { saveState = true }
@@ -289,7 +290,13 @@ private fun HomeShell(
                 PlaceholderScreen("Assessments", FormsModule.STATUS)
             }
             composable(Destinations.MATCH_DAY) {
-                PlaceholderScreen("Match day", "Match Day Mode arrives in a later milestone.")
+                com.clubviyo.player360.matchday.MatchDayListRoute(
+                    onOpenFixture = { fixtureId -> navController.navigate(Destinations.matchDayFixture(fixtureId)) },
+                )
+            }
+            composable(Destinations.MATCH_DAY_FIXTURE) { entry ->
+                val fixtureId = entry.arguments?.getString("fixtureId").orEmpty()
+                com.clubviyo.player360.matchday.MatchDayRecordRoute(fixtureId)
             }
             composable(Destinations.PROFILE) {
                 PlaceholderScreen("Player 360 profile", "Profile, evaluations, injury and availability arrive later.")

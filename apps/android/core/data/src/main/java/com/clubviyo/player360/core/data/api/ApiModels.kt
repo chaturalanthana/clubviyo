@@ -182,6 +182,19 @@ data class ParameterDto(
 )
 
 @Serializable
+data class TemplateParameterDto(
+    val parameterId: String,
+    val parameterVersionId: String,
+    val required: Boolean = false,
+    val sortOrder: Int = 0,
+)
+
+@Serializable
+data class TemplateDefinitionDto(
+    val parameters: List<TemplateParameterDto> = emptyList(),
+)
+
+@Serializable
 data class TemplateDto(
     val id: String,
     val code: String,
@@ -190,6 +203,8 @@ data class TemplateDto(
     val versionId: String,
     val version: Int,
     val sportId: String? = null,
+    val status: String = "active",
+    val definition: TemplateDefinitionDto = TemplateDefinitionDto(),
     val updatedAt: String? = null,
 )
 
@@ -378,6 +393,77 @@ data class CoachingDashboardResponse(
     val injuredCount: Int? = null,
     val upcomingFixtures: List<UpcomingFixtureDto> = emptyList(),
     val recentInjuries: List<DashboardInjuryDto> = emptyList(),
+)
+
+@Serializable
+data class FixtureListItemDto(
+    val id: String,
+    val squadId: String? = null,
+    val seasonId: String? = null,
+    val opponentId: String? = null,
+    val venueId: String? = null,
+    val homeAway: String = "home",
+    val kickoffAt: String,
+    val status: String = "scheduled",
+    val period: String? = null,
+)
+
+@Serializable
+data class FixtureListResponse(
+    val items: List<FixtureListItemDto> = emptyList(),
+)
+
+@Serializable
+data class MatchEventDto(
+    val id: String,
+    val fixtureId: String,
+    val playerId: String,
+    val parameterId: String? = null,
+    val parameterVersionId: String? = null,
+    val eventCode: String? = null,
+    val eventKind: String = "event",
+    val reversesEventId: String? = null,
+    val recordedBy: String? = null,
+    val recordedAt: String? = null,
+)
+
+@Serializable
+data class MatchEventsResponse(
+    val items: List<MatchEventDto> = emptyList(),
+    val score: Double = 0.0,
+)
+
+@Serializable
+data class MatchRecorderDto(
+    val id: String,
+    val fixtureId: String,
+    val userId: String,
+)
+
+@Serializable
+data class MatchRecordersResponse(
+    val items: List<MatchRecorderDto> = emptyList(),
+)
+
+@Serializable
+data class MatchSquadResponse(
+    val items: List<MatchSquadSyncDto> = emptyList(),
+)
+
+@Serializable
+data class MatchEventPayload(
+    val fixtureId: String,
+    val playerId: String,
+    val parameterVersionId: String? = null,
+    val eventCode: String? = null,
+    val recordedAt: String? = null,
+)
+
+@Serializable
+data class MatchEventReversalPayload(
+    val reversesClientTransactionId: String? = null,
+    val reversesServerId: String? = null,
+    val recordedAt: String? = null,
 )
 
 @Serializable

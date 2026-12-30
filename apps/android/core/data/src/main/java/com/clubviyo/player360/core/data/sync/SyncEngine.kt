@@ -124,8 +124,10 @@ class SyncEngine @Inject constructor(
                 result = json.encodeToString(TransactionResultDto.serializer(), result),
             )
             when (status) {
-                OutboxStatus.APPLIED, OutboxStatus.DUPLICATE ->
+                OutboxStatus.APPLIED, OutboxStatus.DUPLICATE -> {
                     db.localAttendanceDao().markSettled(result.clientTransactionId)
+                    db.localMatchEventDao().markSettled(result.clientTransactionId, result.serverId)
+                }
                 OutboxStatus.CONFLICT -> {
                     val conflictJson = result.conflict?.let {
                         json.encodeToString(TransactionConflictDto.serializer(), it)

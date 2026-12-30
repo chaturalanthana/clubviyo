@@ -85,6 +85,37 @@ data class CachedDashboardEntity(
     val fetchedAtEpochMs: Long,
 )
 
+@Entity(tableName = "cached_match_events")
+data class CachedMatchEventEntity(
+    @PrimaryKey val id: String,
+    val fixtureId: String,
+    val json: String,
+)
+
+@Entity(tableName = "cached_match_recorders")
+data class CachedMatchRecordersEntity(
+    @PrimaryKey val fixtureId: String,
+    val json: String,
+)
+
+@Entity(tableName = "local_match_events")
+data class LocalMatchEventEntity(
+    @PrimaryKey val clientTransactionId: String,
+    val fixtureId: String,
+    val squadId: String?,
+    val playerId: String,
+    val parameterVersionId: String?,
+    val eventCode: String,
+    val eventKind: String,
+    val reversesClientTransactionId: String?,
+    val reversesServerId: String?,
+    val serverId: String?,
+    val pending: Boolean,
+    val recordedBy: String?,
+    val occurredAt: String,
+    val createdAtEpochMs: Long,
+)
+
 object OutboxStatus {
     const val PENDING = "pending"
     const val IN_FLIGHT = "in_flight"
