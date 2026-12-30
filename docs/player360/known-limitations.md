@@ -22,7 +22,7 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 ### Player detail still returns photo bytes and documents
 
-`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 951–955). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 968–996).
+`GET /v1/players` omits `photoData` and `documents` and adds `hasPhoto` (`apps/api/src/services/club.ts` lines 952–956). `GET /v1/players/:id` still returns the full player row, including `photoData` and `documents` (`apps/api/src/services/club.ts` lines 969–997).
 
 Live check: player detail included both `photoData` and `documents`.
 

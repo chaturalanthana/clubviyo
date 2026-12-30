@@ -209,6 +209,37 @@ describe('ERP invalid requests', () => {
     expect((await send('POST', '/v1/members', NAMES)).json?.joinedOn).toBe(today);
   });
 
+  it('keeps a member inactive and opted out when an edit does not say otherwise', async () => {
+    const optedOut = { status: 'inactive', emailOptIn: false, smsOptIn: false };
+    const id = await create(club, '/v1/members', { ...NAMES, ...optedOut });
+    // The fields the ERP member form sends.
+    const form = { ...NAMES, email: null, phone: '0771234567', designation: null, company: null, address: null, batchYear: null, photoData: null };
+    const edit = async (body: Json) => {
+      const { status, json } = await send('PATCH', `/v1/members/${id}`, { ...form, ...body });
+      return { http: status, status: json?.status, emailOptIn: json?.emailOptIn, smsOptIn: json?.smsOptIn };
+    };
+    expect(await edit({})).toEqual({ http: 200, ...optedOut });
+    expect(await edit({ smsOptIn: true })).toEqual({ http: 200, ...optedOut, smsOptIn: true });
+    expect(await edit({ emailOptIn: true, status: 'active' })).toEqual({ http: 200, status: 'active', emailOptIn: true, smsOptIn: true });
+    expect(await edit(optedOut)).toEqual({ http: 200, ...optedOut });
+    expect((await send('POST', '/v1/members', form)).json).toMatchObject({ status: 'active', emailOptIn: true, smsOptIn: true });
+  });
+
+  it('clears a member field sent as null or empty', async () => {
+    const id = await create(club, '/v1/members', NAMES);
+    const filled = { ...NAMES, email: 'm@club.test', phone: '077', address: 'Road', designation: 'Clerk', company: 'Co', batchYear: 2001, photoData: 'data:image/png;base64,AA==' };
+    const texts = { email: null, phone: null, address: null, designation: null, company: null };
+    const cleared = { ...texts, batchYear: null, photoData: null };
+    for (const [label, body] of [
+      ['null', cleared],
+      ['empty', { ...cleared, email: '', phone: '', address: '', designation: '', company: '', photoData: '' }],
+    ] as const) {
+      expect((await send('PATCH', `/v1/members/${id}`, filled)).json).toMatchObject(filled);
+      const edited = await send('PATCH', `/v1/members/${id}`, { ...NAMES, ...body });
+      expect({ label, http: edited.status, ...edited.json }).toMatchObject({ label, http: 200, ...cleared });
+    }
+  });
+
   it('refuses an invalid squad player list and leaves the squad unchanged', async () => {
     const squadId = await create(club, '/v1/squads', { name: 'Roster' });
     const [first, second] = [
