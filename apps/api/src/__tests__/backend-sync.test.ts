@@ -408,12 +408,8 @@ describe('backend sync', () => {
   });
 
   it('does not miss config or squad rows committed by a transaction left open across a pull', async () => {
-    const sport = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/sports', {
-      name: 'Open Tx Sport',
-      code: 'open_tx_sport',
-    });
-    expect(sport.status).toBe(201);
-    const sportId = String(sport.json?.id);
+    const sports = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/sports');
+    const sportId = (sports.json?.items as Array<{ id: string }>)[0]!.id;
 
     const configBefore = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/sync/config');
     const squadBefore = await api(clubA.adminToken, clubA.tenantId, 'GET', `/v1/sync/squads/${clubA.squadAId}`);

@@ -43,6 +43,8 @@ export function NotificationsPage() {
   const [channel, setChannel] = useState<'email' | 'sms'>('email');
   const [template, setTemplate] = useState({ name: '', channel: 'email' as 'email' | 'sms', subject: '', body: '' });
   const paging = useListPaging();
+  const outboxPaging = useListPaging();
+  const logPaging = useListPaging();
 
   const templateData = useMemo(
     () =>
@@ -54,8 +56,14 @@ export function NotificationsPage() {
       }),
     [templates.data, applied, paging.limit, paging.offset],
   );
-  const outboxData = useMemo(() => itemsAsList(outbox.data?.items, { limit: 25, offset: 0 }), [outbox.data]);
-  const logData = useMemo(() => itemsAsList(log.data?.items, { limit: 25, offset: 0 }), [log.data]);
+  const outboxData = useMemo(
+    () => itemsAsList(outbox.data?.items, { limit: outboxPaging.limit, offset: outboxPaging.offset }),
+    [outbox.data, outboxPaging.limit, outboxPaging.offset],
+  );
+  const logData = useMemo(
+    () => itemsAsList(log.data?.items, { limit: logPaging.limit, offset: logPaging.offset }),
+    [log.data, logPaging.limit, logPaging.offset],
+  );
 
   const broadcast = useMutation({
     mutationFn: () =>
@@ -133,6 +141,8 @@ export function NotificationsPage() {
       <DataTable
         data={outboxData}
         loading={outbox.isLoading}
+        onPageChange={outboxPaging.setOffset}
+        onLimitChange={outboxPaging.setLimit}
         columns={[
           { id: 'channel', header: 'Channel', cell: (row) => row.channel },
           { id: 'recipient', header: 'Recipient', cell: (row) => row.recipient },
@@ -157,6 +167,8 @@ export function NotificationsPage() {
       <DataTable
         data={logData}
         loading={log.isLoading}
+        onPageChange={logPaging.setOffset}
+        onLimitChange={logPaging.setLimit}
         columns={[
           { id: 'channel', header: 'Channel', cell: (row) => row.channel },
           { id: 'recipient', header: 'Recipient', cell: (row) => row.recipient },

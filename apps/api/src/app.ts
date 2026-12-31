@@ -34,7 +34,9 @@ import {
   notificationTemplateSchema,
   playerSchema,
   recordPaymentSchema,
+  removeMembersSchema,
   renewSubscriptionsSchema,
+  setMembersStatusSchema,
   squadSchema,
   squadPlayersSchema,
   staffSchema,
@@ -559,6 +561,20 @@ export function createApp() {
       }
     },
   );
+  tenant.post('/members/status', requirePermission('members.edit'), validateBody(setMembersStatusSchema), async (req, res, next) => {
+    try {
+      res.json(await club.setMembersStatus(req.tenant!, req.body));
+    } catch (error) {
+      next(error);
+    }
+  });
+  tenant.post('/members/remove', requirePermission('members.delete'), validateBody(removeMembersSchema), async (req, res, next) => {
+    try {
+      res.json(await club.removeMembers(req.tenant!, req.body));
+    } catch (error) {
+      next(error);
+    }
+  });
   tenant.get('/members', requirePermission('members.view'), async (req, res, next) => {
     try {
       res.json(await club.listMembers(req.tenant!, req.query as Record<string, unknown>));

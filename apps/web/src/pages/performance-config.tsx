@@ -6,7 +6,6 @@ import type {
   ScoringMethod,
   TemplateKind,
 } from '@cluberp/shared';
-import { ATTENDANCE_STATUS_SET, defaultCountsTowardAttendance } from '@cluberp/shared';
 import {
   Button,
   ConfirmDialog,
@@ -24,26 +23,25 @@ import {
 import { api, ApiClientError } from '../api.js';
 import { useAuth } from '../auth.js';
 import { itemsAsList } from '../list-response.js';
-import { ACTION_COLUMN_BASE, DeleteActionButton, EditActionButton, OpenActionButton, RowActions } from '../row-actions.js';
+import { ACTION_COLUMN_BASE, DeleteActionButton, EditActionButton, RowActions } from '../row-actions.js';
 import { useListPaging } from '../use-list-paging.js';
 
 type NamedItem = { id: string; code: string; name: string; status: string };
-type UnitItem = NamedItem & { symbol: string };
+type UnitItem = NamedItem & { symbol: string; isDefault: boolean };
 type OptionItem = {
   id: string;
   code: string;
   label: string;
   sortOrder: number;
   status: string;
-  countsTowardAttendance: boolean;
 };
 type OptionSet = NamedItem & { items?: OptionItem[] };
 type ParameterRow = {
   id: string;
   code: string;
   name: string;
-  sportId: string | null;
   status: string;
+  versionId: string | null;
   version: number | null;
   valueType: string | null;
   unitId: string | null;
@@ -60,6 +58,7 @@ type ParameterDetail = ParameterRow & {
     maxValue: string | null;
     scoringMethod: ScoringMethod;
     scoringConfig: Record<string, unknown>;
+    options: Array<{ code: string; label: string; score: number | null }>;
   } | null;
   versions: Array<{ id: string; version: number }>;
 };
@@ -68,7 +67,6 @@ type TemplateRow = {
   code: string;
   name: string;
   kind: TemplateKind;
-  sportId: string | null;
   status: string;
   version: number | null;
 };
@@ -83,7 +81,6 @@ type TargetRow = {
   id: string;
   parameterId: string;
   squadId: string | null;
-  sportId: string | null;
   targetValue: string | null;
   minValue: string | null;
   maxValue: string | null;
@@ -117,17 +114,6 @@ function saveError(error: unknown, fallback: string) {
 function codeFieldMessage(error: unknown): string | undefined {
   if (error instanceof ApiClientError) return error.body.fields?.code;
   return undefined;
-}
-
-export function SportsPage() {
-  return (
-    <SimpleNamedConfigPage
-      title="Sports"
-      path="/v1/sports"
-      queryKey="sports"
-      description="Add every sport the club runs, including cricket, before parameters and templates."
-    />
-  );
 }
 
 export function MeasurementUnitsPage() {
@@ -179,17 +165,23 @@ export function MeasurementUnitsPage() {
     },
   });
   const destroy = useMutation({
-    mutationFn: (id: string) => api(`/v1/measurement-units/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
+    // The API returns the unit when it is in use and was made inactive, and nothing when it was deleted.
+    mutationFn: (unit: UnitItem) => api<UnitItem | undefined>(`/v1/measurement-units/${unit.id}`, { method: 'DELETE' }),
+    onSuccess: (kept, unit) => {
+      if (kept) feedback.warning(`${unit.name} is in use, so it was made inactive instead of deleted.`);
+      else feedback.success(`${unit.name} deleted.`);
       setRemove(null);
       void queryClient.invalidateQueries({ queryKey: ['measurement-units'] });
     },
-    onError: (error) => saveError(error, 'Could not deactivate unit.'),
+    onError: (error) => saveError(error, 'Could not delete unit.'),
   });
 
   return (
     <div>
-      <PageHeader title="Measurement units" description="Units used by numeric parameters, such as seconds or runs." />
+      <PageHeader
+        title="Measurement units"
+        description="Units used by numeric parameters. Default units are read-only. Add your own if you need more."
+      />
       <FilterBar
         search={search}
         onSearchChange={setSearch}
@@ -227,12 +219,13 @@ export function MeasurementUnitsPage() {
           { id: 'code', header: 'Code', cell: (row) => row.code },
           { id: 'name', header: 'Name', cell: (row) => row.name },
           { id: 'symbol', header: 'Symbol', cell: (row) => row.symbol },
+          { id: 'type', header: 'Type', cell: (row) => (row.isDefault ? 'Default' : 'Added by club') },
           { id: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
           {
             ...ACTION_COLUMN_BASE,
             cell: (row) => (
               <RowActions>
-                {access.canEdit ? (
+                {access.canEdit && !row.isDefault ? (
                   <EditActionButton
                     onClick={() => {
                       setEdit(row);
@@ -242,7 +235,7 @@ export function MeasurementUnitsPage() {
                     }}
                   />
                 ) : null}
-                {access.canDelete ? <DeleteActionButton onClick={() => setRemove(row)} /> : null}
+                {access.canDelete && !row.isDefault ? <DeleteActionButton onClick={() => setRemove(row)} /> : null}
               </RowActions>
             ),
           },
@@ -287,530 +280,323 @@ export function MeasurementUnitsPage() {
       </Modal>
       <ConfirmDialog
         open={Boolean(remove)}
-        title="Deactivate unit"
-        description={remove ? `Deactivate ${remove.name}?` : ''}
-        confirmLabel="Deactivate"
+        title="Delete unit"
+        description={remove ? `Delete ${remove.name}? If a parameter uses it, it will be made inactive instead.` : ''}
+        confirmLabel="Delete"
         onOpenChange={(next) => !next && setRemove(null)}
-        onConfirm={() => remove && destroy.mutate(remove.id)}
+        onConfirm={() => remove && destroy.mutate(remove)}
       />
     </div>
   );
 }
 
-function SimpleNamedConfigPage({
-  title,
-  path,
-  queryKey,
-  description,
-}: {
+const VALUE_TYPES: Record<ParameterValueType, { label: string; hint: string; icon: string; scoring: ScoringMethod[] }> = {
+  number: {
+    label: 'Number',
+    hint: 'Decimals, like 1.85',
+    icon: 'M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM12 9v4l2.5 1.5M10 2h4',
+    scoring: ['none', 'points', 'linear'],
+  },
+  integer: {
+    label: 'Whole number',
+    hint: 'Counts, like 12',
+    icon: 'M5 9h14M5 15h14M10 4 8 20M16 4l-2 16',
+    scoring: ['none', 'points', 'linear'],
+  },
+  boolean: { label: 'Yes / No', hint: 'Done or not done', icon: 'm5 12.5 4.5 4.5L19 7.5', scoring: ['none', 'points'] },
+  text: { label: 'Text', hint: 'A written note', icon: 'M5 6h14M12 6v13', scoring: ['none'] },
+  option: {
+    label: 'Option list',
+    hint: 'Pick one from your list',
+    icon: 'M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01',
+    scoring: ['none', 'option_map'],
+  },
+  rating: {
+    label: 'Rating',
+    hint: 'Pick a level, like 1 to 5',
+    icon: 'm12 4 2.5 5 5.5.8-4 3.9.9 5.5-4.9-2.6-4.9 2.6.9-5.5-4-3.9 5.5-.8Z',
+    scoring: ['none', 'option_map'],
+  },
+};
+const SCORING: Record<ScoringMethod, { label: string; hint: string }> = {
+  none: { label: 'No score', hint: 'Only record the value' },
+  points: { label: 'Points', hint: 'Value multiplied by points' },
+  linear: { label: 'Scale', hint: '0 to 100, from minimum to maximum' },
+  bands: { label: 'Score bands', hint: 'Keeps the bands already saved' },
+  option_map: { label: 'Score per option', hint: 'Each option has its own score' },
+};
+const valueTypeLabel = (type: string | null) => VALUE_TYPES[type as ParameterValueType]?.label ?? type ?? '—';
+const isNumeric = (valueType: ParameterValueType) => valueType === 'number' || valueType === 'integer';
+
+type OptionRow = { key: number; code?: string; label: string; score: string };
+let nextOptionKey = 0;
+const newOption = (): OptionRow => ({ key: (nextOptionKey += 1), label: '', score: '' });
+const hasOptions = (valueType: ParameterValueType) => valueType === 'option' || valueType === 'rating';
+const RATING_LABELS = ['1', '2', '3', '4', '5'];
+
+/** Starts a rating at 1 to 5, and never replaces anything the user entered. */
+function optionsForType(valueType: ParameterValueType, rows: OptionRow[]): OptionRow[] {
+  const labels = rows.map((row) => row.label.trim());
+  if (valueType === 'rating' && labels.every((label) => !label)) return RATING_LABELS.map((label) => ({ ...newOption(), label }));
+  const untouchedRating = labels.join() === RATING_LABELS.join() && rows.every((row) => !row.code && !row.score);
+  if (valueType === 'option' && untouchedRating) return [newOption(), newOption()];
+  return rows;
+}
+
+type FieldErrors = { name?: string; minValue?: string; maxValue?: string; points?: string };
+
+function numberProblems(form: {
+  valueType: ParameterValueType;
+  minValue: string;
+  maxValue: string;
+  scoringMethod: ScoringMethod;
+  points: string;
+}): FieldErrors {
+  const errors: FieldErrors = {};
+  if (isNumeric(form.valueType)) {
+    for (const key of ['minValue', 'maxValue'] as const) {
+      const text = form[key].trim();
+      if (!text) {
+        if (form.scoringMethod === 'linear') errors[key] = 'This scoring needs a minimum and a maximum.';
+      } else if (!Number.isFinite(Number(text))) errors[key] = 'Enter a number.';
+      else if (form.valueType === 'integer' && !Number.isInteger(Number(text))) errors[key] = 'Enter a whole number.';
+    }
+    const bothSet = form.minValue.trim() && form.maxValue.trim() && !errors.minValue && !errors.maxValue;
+    if (bothSet && Number(form.maxValue) <= Number(form.minValue)) errors.maxValue = 'Maximum must be higher than minimum.';
+  }
+  if (form.scoringMethod === 'points' && !Number.isFinite(Number(form.points))) errors.points = 'Enter a number.';
+  return errors;
+}
+
+function optionsPayload(rows: OptionRow[], scored: boolean) {
+  return rows
+    .filter((row) => row.label.trim())
+    .map((row) => ({
+      ...(row.code ? { code: row.code } : {}),
+      label: row.label.trim(),
+      ...(scored && row.score.trim() !== '' ? { score: Number(row.score) } : {}),
+    }));
+}
+
+function optionsProblem(rows: OptionRow[], scored: boolean): string | undefined {
+  const filled = optionsPayload(rows, scored);
+  if (filled.length === 0) return 'Add at least one option.';
+  if (new Set(filled.map((row) => row.label.toLowerCase())).size !== filled.length) return 'List each option once.';
+  if (scored && filled.some((row) => !Number.isFinite(row.score))) return 'Enter a score for each option.';
+  return undefined;
+}
+
+function FormHeader(props: {
   title: string;
-  path: string;
-  queryKey: string;
-  description: string;
+  version?: number | null;
+  backLabel: string;
+  onBack: () => void;
+  submitLabel: string;
+  canSubmit: boolean;
+  saving: boolean;
+  disabled: boolean;
 }) {
-  const access = useConfigAccess();
-  const [search, setSearch] = useState('');
-  const [applied, setApplied] = useState('');
-  const [open, setOpen] = useState(false);
-  const [edit, setEdit] = useState<NamedItem | null>(null);
-  const [remove, setRemove] = useState<NamedItem | null>(null);
-  const [form, setForm] = useState({ name: '', code: '', status: 'active' });
-  const [codeError, setCodeError] = useState<string>();
-  const { offset, setOffset, limit, setLimit } = useListPaging();
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: [queryKey],
-    queryFn: () => api<{ items: NamedItem[] }>(path),
-  });
-  const data = useMemo(
-    () =>
-      itemsAsList(query.data?.items, {
-        search: applied,
-        match: (row, value) => `${row.code} ${row.name}`.toLowerCase().includes(value),
-        limit,
-        offset,
-      }),
-    [query.data, applied, limit, offset],
-  );
-  const save = useMutation({
-    mutationFn: () =>
-      api(edit ? `${path}/${edit.id}` : path, {
-        method: edit ? 'PATCH' : 'POST',
-        body: JSON.stringify({
-          name: form.name.trim(),
-          code: form.code.trim() || slugCode(form.name),
-          status: form.status,
-        }),
-      }),
-    onSuccess: () => {
-      feedback.success(edit ? `${title.slice(0, -1)} updated.` : `${title.slice(0, -1)} created.`);
-      setOpen(false);
-      setEdit(null);
-      setCodeError(undefined);
-      void queryClient.invalidateQueries({ queryKey: [queryKey] });
-    },
-    onError: (error) => {
-      setCodeError(codeFieldMessage(error));
-      saveError(error, `Could not save ${title.toLowerCase()}.`);
-    },
-  });
-  const destroy = useMutation({
-    mutationFn: (id: string) => api(`${path}/${id}`, { method: 'DELETE' }),
-    onSuccess: () => {
-      setRemove(null);
-      void queryClient.invalidateQueries({ queryKey: [queryKey] });
-    },
-    onError: (error) => saveError(error, `Could not deactivate ${title.toLowerCase()}.`),
-  });
-
   return (
-    <div>
-      <PageHeader title={title} description={description} />
-      <FilterBar
-        search={search}
-        onSearchChange={setSearch}
-        placeholder={`Search ${title.toLowerCase()}`}
-        onSubmit={() => {
-          setOffset(0);
-          setApplied(search);
-        }}
-        onReset={() => {
-          setSearch('');
-          setApplied('');
-          setOffset(0);
-        }}
-        actions={
-          access.canCreate ? (
-            <Button
-              onClick={() => {
-                setEdit(null);
-                setForm({ name: '', code: '', status: 'active' });
-                setCodeError(undefined);
-                setOpen(true);
-              }}
-            >
-              New
-            </Button>
-          ) : null
-        }
-      />
-      <DataTable
-        data={data}
-        loading={query.isLoading}
-        onPageChange={setOffset}
-        onLimitChange={setLimit}
-        columns={[
-          { id: 'code', header: 'Code', cell: (row) => row.code },
-          { id: 'name', header: 'Name', cell: (row) => row.name },
-          { id: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
-          {
-            ...ACTION_COLUMN_BASE,
-            cell: (row) => (
-              <RowActions>
-                {access.canEdit ? (
-                  <EditActionButton
-                    onClick={() => {
-                      setEdit(row);
-                      setForm({ name: row.name, code: row.code, status: row.status });
-                      setCodeError(undefined);
-                      setOpen(true);
-                    }}
-                  />
-                ) : null}
-                {access.canDelete ? <DeleteActionButton onClick={() => setRemove(row)} /> : null}
-              </RowActions>
-            ),
-          },
-        ]}
-      />
-      <Modal open={open} title={edit ? `Edit ${title.slice(0, -1).toLowerCase()}` : `New ${title.slice(0, -1).toLowerCase()}`} onOpenChange={setOpen}>
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex min-w-0 items-center gap-3">
+        <button
+          type="button"
+          onClick={props.onBack}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[var(--color-line)] bg-white text-[var(--color-ink)] hover:bg-[var(--color-bg)]"
+          aria-label={props.backLabel}
+          title={props.backLabel}
         >
-          <FormField label="Name" htmlFor="named-name" required>
-            <TextInput id="named-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </FormField>
-          <FormField label="Code" htmlFor="named-code" error={codeError}>
-            <TextInput
-              id="named-code"
-              value={form.code}
-              onChange={(e) => {
-                setCodeError(undefined);
-                setForm({ ...form, code: e.target.value });
-              }}
-            />
-          </FormField>
-          {edit ? (
-            <FormField label="Status" htmlFor="named-status">
-              <SelectInput id="named-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </SelectInput>
-            </FormField>
-          ) : null}
-          <Button type="submit" disabled={save.isPending}>
-            Save
-          </Button>
-        </form>
-      </Modal>
-      <ConfirmDialog
-        open={Boolean(remove)}
-        title={`Deactivate ${title.slice(0, -1).toLowerCase()}`}
-        description={remove ? `Deactivate ${remove.name}?` : ''}
-        confirmLabel="Deactivate"
-        onOpenChange={(next) => !next && setRemove(null)}
-        onConfirm={() => remove && destroy.mutate(remove.id)}
-      />
-    </div>
-  );
-}
-
-export function OptionSetsPage() {
-  const access = useConfigAccess();
-  const navigate = useNavigate();
-  const [search, setSearch] = useState('');
-  const [applied, setApplied] = useState('');
-  const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', code: '' });
-  const [codeError, setCodeError] = useState<string>();
-  const { offset, setOffset, limit, setLimit } = useListPaging();
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: ['option-sets'],
-    queryFn: () => api<{ items: OptionSet[] }>('/v1/option-sets'),
-  });
-  const data = useMemo(
-    () =>
-      itemsAsList(query.data?.items, {
-        search: applied,
-        match: (row, value) => `${row.code} ${row.name}`.toLowerCase().includes(value),
-        limit,
-        offset,
-      }),
-    [query.data, applied, limit, offset],
-  );
-  const create = useMutation({
-    mutationFn: () =>
-      api<OptionSet>('/v1/option-sets', {
-        method: 'POST',
-        body: JSON.stringify({ name: form.name.trim(), code: form.code.trim() || slugCode(form.name) }),
-      }),
-    onSuccess: (created) => {
-      feedback.success('Option set created.');
-      setOpen(false);
-      setCodeError(undefined);
-      void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
-      navigate(`/config/option-sets/${created.id}`);
-    },
-    onError: (error) => {
-      setCodeError(codeFieldMessage(error));
-      saveError(error, 'Could not create option set.');
-    },
-  });
-
-  return (
-    <div>
-      <PageHeader title="Option sets" description="Reusable lists for ratings, statuses, and dropdown parameters." />
-      <FilterBar
-        search={search}
-        onSearchChange={setSearch}
-        placeholder="Search option sets"
-        onSubmit={() => {
-          setOffset(0);
-          setApplied(search);
-        }}
-        onReset={() => {
-          setSearch('');
-          setApplied('');
-          setOffset(0);
-        }}
-        actions={
-          access.canCreate ? (
-            <Button
-              onClick={() => {
-                setForm({ name: '', code: '' });
-                setCodeError(undefined);
-                setOpen(true);
-              }}
-            >
-              New
-            </Button>
-          ) : null
-        }
-      />
-      <DataTable
-        data={data}
-        loading={query.isLoading}
-        onPageChange={setOffset}
-        onLimitChange={setLimit}
-        onRowClick={(row) => navigate(`/config/option-sets/${row.id}`)}
-        columns={[
-          { id: 'code', header: 'Code', cell: (row) => row.code },
-          { id: 'name', header: 'Name', cell: (row) => row.name },
-          { id: 'items', header: 'Items', cell: (row) => String(row.items?.length ?? 0) },
-          { id: 'status', header: 'Status', cell: (row) => <StatusBadge status={row.status} /> },
-          {
-            ...ACTION_COLUMN_BASE,
-            cell: (row) => (
-              <RowActions>
-                <OpenActionButton label="Edit items" onClick={() => navigate(`/config/option-sets/${row.id}`)} />
-              </RowActions>
-            ),
-          },
-        ]}
-      />
-      <Modal open={open} title="New option set" onOpenChange={setOpen}>
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create.mutate();
-          }}
-        >
-          <FormField label="Name" htmlFor="os-name" required>
-            <TextInput id="os-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </FormField>
-          <FormField label="Code" htmlFor="os-code" error={codeError}>
-            <TextInput
-              id="os-code"
-              value={form.code}
-              onChange={(e) => {
-                setCodeError(undefined);
-                setForm({ ...form, code: e.target.value });
-              }}
-            />
-          </FormField>
-          <Button type="submit" disabled={create.isPending}>
-            Create
-          </Button>
-        </form>
-      </Modal>
-    </div>
-  );
-}
-
-export function OptionSetDetailPage() {
-  const { id } = useParams();
-  const access = useConfigAccess();
-  const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: ['option-set', id],
-    queryFn: () => api<OptionSet>(`/v1/option-sets/${id}`),
-    enabled: Boolean(id),
-  });
-  const [name, setName] = useState('');
-  const [status, setStatus] = useState('active');
-  const [itemForm, setItemForm] = useState({ code: '', label: '' });
-  // Null until the admin changes it, so a new status follows the default for its code.
-  const [itemCounts, setItemCounts] = useState<boolean | null>(null);
-  const [itemCodeError, setItemCodeError] = useState<string>();
-  const [editItem, setEditItem] = useState<OptionItem | null>(null);
-
-  useEffect(() => {
-    if (!query.data) return;
-    setName(query.data.name);
-    setStatus(query.data.status);
-  }, [query.data]);
-
-  const isAttendance = query.data?.code === ATTENDANCE_STATUS_SET;
-  const itemCode = itemForm.code.trim() || slugCode(itemForm.label);
-  const countsChecked = itemCounts ?? editItem?.countsTowardAttendance ?? defaultCountsTowardAttendance(itemCode);
-  const sendCounts = isAttendance && (!editItem || itemCounts !== null);
-  const countsField = sendCounts ? { countsTowardAttendance: countsChecked } : {};
-
-  const saveSet = useMutation({
-    mutationFn: () => api(`/v1/option-sets/${id}`, { method: 'PATCH', body: JSON.stringify({ name: name.trim(), status }) }),
-    onSuccess: () => {
-      feedback.success('Option set saved.');
-      void queryClient.invalidateQueries({ queryKey: ['option-set', id] });
-      void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
-    },
-    onError: (error) => saveError(error, 'Could not save option set.'),
-  });
-  const saveItem = useMutation({
-    mutationFn: () =>
-      editItem
-        ? api(`/v1/option-sets/${id}/items/${editItem.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ code: itemForm.code.trim(), label: itemForm.label.trim(), ...countsField }),
-          })
-        : api(`/v1/option-sets/${id}/items`, {
-            method: 'POST',
-            body: JSON.stringify({
-              code: itemCode,
-              label: itemForm.label.trim(),
-              sortOrder: query.data?.items?.length ?? 0,
-              ...countsField,
-            }),
-          }),
-    onSuccess: () => {
-      feedback.success(editItem ? 'Item updated.' : 'Item added.');
-      setEditItem(null);
-      setItemForm({ code: '', label: '' });
-      setItemCounts(null);
-      setItemCodeError(undefined);
-      void queryClient.invalidateQueries({ queryKey: ['option-set', id] });
-      void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
-    },
-    onError: (error) => {
-      setItemCodeError(codeFieldMessage(error));
-      saveError(error, 'Could not save item.');
-    },
-  });
-  const toggleItem = useMutation({
-    mutationFn: (item: OptionItem) =>
-      api(`/v1/option-sets/${id}/items/${item.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: item.status === 'active' ? 'inactive' : 'active' }),
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['option-set', id] });
-    },
-    onError: (error) => saveError(error, 'Could not update item.'),
-  });
-  const toggleCounts = useMutation({
-    mutationFn: ({ item, counts }: { item: OptionItem; counts: boolean }) =>
-      api(`/v1/option-sets/${id}/items/${item.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ countsTowardAttendance: counts }),
-      }),
-    onSuccess: (_result, { item, counts }) => {
-      feedback.success(`${item.label} ${counts ? 'now counts' : 'no longer counts'} as attended.`);
-      void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
-      return queryClient.invalidateQueries({ queryKey: ['option-set', id] });
-    },
-    onError: (error) => saveError(error, 'Could not update item.'),
-  });
-
-  const items = query.data?.items ?? [];
-
-  return (
-    <div className="space-y-5">
-      <PageHeader title={query.data?.name ?? 'Option set'} description="Add the choices coaches will pick from." />
-      <section className="rounded-xl border border-[var(--color-line)] bg-white p-5 space-y-4">
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FormField label="Name" htmlFor="set-name">
-            <TextInput id="set-name" value={name} onChange={(e) => setName(e.target.value)} />
-          </FormField>
-          <FormField label="Status" htmlFor="set-status">
-            <SelectInput id="set-status" value={status} onChange={(e) => setStatus(e.target.value)}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </SelectInput>
-          </FormField>
-        </div>
-        {access.canEdit ? (
-          <Button type="button" onClick={() => saveSet.mutate()} disabled={saveSet.isPending}>
-            Save option set
+          <Icon path="M19 12H5M12 19l-7-7 7-7" />
+        </button>
+        <h1 className="truncate text-xl font-bold tracking-tight text-[var(--color-ink)]">{props.title}</h1>
+        {props.version ? (
+          <span className="shrink-0 rounded-full bg-[var(--color-brand-tint)] px-2.5 py-1 text-xs font-semibold text-[var(--color-brand-strong)]">
+            Version {props.version}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-2">
+        <Button type="button" variant="secondary" onClick={props.onBack}>
+          Cancel
+        </Button>
+        {props.canSubmit ? (
+          <Button type="submit" loading={props.saving} disabled={props.disabled}>
+            {props.submitLabel}
           </Button>
         ) : null}
-      </section>
-      <section className="rounded-xl border border-[var(--color-line)] bg-white p-5 space-y-4">
-        <div>
-          <h2 className="text-base font-semibold text-[var(--color-ink)]">Items</h2>
-          {isAttendance ? (
-            <p className="mt-1 text-sm text-[var(--color-muted)]">
-              Statuses that count as attended raise the attendance rate. A change also applies to marks already recorded.
-            </p>
-          ) : null}
-        </div>
-        <div className="overflow-auto">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-[var(--color-line)] text-[var(--color-muted)]">
-                <th className="py-2">Code</th>
-                <th className="py-2">Label</th>
-                <th className="py-2">Status</th>
-                {isAttendance ? <th className="py-2">Counts as attended</th> : null}
-                <th className="py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((item) => (
-                <tr key={item.id} className="border-b border-[var(--color-line)]">
-                  <td className="py-2">{item.code}</td>
-                  <td className="py-2">{item.label}</td>
-                  <td className="py-2">
-                    <StatusBadge status={item.status} />
-                  </td>
-                  {isAttendance ? (
-                    <td className="py-2">
-                      <Switch
-                        aria-label={`${item.label} counts as attended`}
-                        checked={item.countsTowardAttendance}
-                        disabled={!access.canEdit || toggleCounts.isPending}
-                        onCheckedChange={(counts) => toggleCounts.mutate({ item, counts })}
-                      />
-                    </td>
-                  ) : null}
-                  <td className="py-2 text-right">
-                    {access.canEdit ? (
-                      <RowActions>
-                        <EditActionButton
-                          onClick={() => {
-                            setEditItem(item);
-                            setItemForm({ code: item.code, label: item.label });
-                            setItemCounts(null);
-                            setItemCodeError(undefined);
-                          }}
-                        />
-                        <Button type="button" variant="secondary" onClick={() => toggleItem.mutate(item)}>
-                          {item.status === 'active' ? 'Deactivate' : 'Activate'}
-                        </Button>
-                      </RowActions>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {access.canEdit ? (
-          <form
-            className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]"
-            onSubmit={(event) => {
-              event.preventDefault();
-              saveItem.mutate();
-            }}
-          >
-            <TextInput
-              placeholder="Label"
-              value={itemForm.label}
-              onChange={(e) => setItemForm({ ...itemForm, label: e.target.value })}
-            />
-            <FormField label="Code" htmlFor="item-code" error={itemCodeError}>
-              <TextInput
-                id="item-code"
-                placeholder="Code"
-                value={itemForm.code}
-                onChange={(e) => {
-                  setItemCodeError(undefined);
-                  setItemForm({ ...itemForm, code: e.target.value });
-                }}
+      </div>
+    </div>
+  );
+}
+
+function Icon({ path, className = 'h-4 w-4' }: { path: string; className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+/** `stacked` keeps the title above the fields, for forms that share the width with something else. */
+function FormSection({ title, hint, stacked, children }: { title: string; hint?: string; stacked?: boolean; children: React.ReactNode }) {
+  return (
+    <section className={`grid gap-x-10 gap-y-4 p-6 ${stacked ? '' : 'lg:grid-cols-[200px_minmax(0,1fr)]'}`}>
+      <div>
+        <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">{title}</h2>
+        {hint ? <p className="mt-1 text-[13px] leading-5 text-[var(--color-muted)]">{hint}</p> : null}
+      </div>
+      <div className="min-w-0 space-y-4">{children}</div>
+    </section>
+  );
+}
+
+function ChoiceCards<T extends string>({
+  name,
+  label,
+  value,
+  choices,
+  onChange,
+}: {
+  name: string;
+  label: string;
+  value: T;
+  choices: Array<{ value: T; label: string; hint?: string; icon?: string }>;
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div className="@container">
+      <div role="radiogroup" aria-label={label} className="grid gap-3 @sm:grid-cols-2 @lg:grid-cols-3">
+        {choices.map((choice) => {
+          const selected = choice.value === value;
+          return (
+            <label
+              key={choice.value}
+              className={`relative flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[var(--color-brand)]/30 ${
+                selected
+                  ? 'border-[var(--color-brand)] bg-[var(--color-brand-tint)]/50 ring-1 ring-[var(--color-brand)]'
+                  : 'border-[var(--color-line)] bg-white hover:border-[var(--color-brand)]/45'
+              }`}
+            >
+              <input
+                type="radio"
+                className="sr-only"
+                name={name}
+                value={choice.value}
+                checked={selected}
+                onChange={() => onChange(choice.value)}
               />
-            </FormField>
-            <Button type="submit" disabled={saveItem.isPending || !itemForm.label.trim()}>
-              {editItem ? 'Update item' : 'Add item'}
-            </Button>
-            {isAttendance ? (
-              <label className="flex items-center gap-2 text-sm text-[var(--color-ink)] sm:col-span-3">
-                <input type="checkbox" checked={countsChecked} onChange={(e) => setItemCounts(e.target.checked)} />
-                Counts as attended
-              </label>
-            ) : null}
-          </form>
-        ) : null}
-      </section>
+              {choice.icon ? (
+                <span
+                  className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
+                    selected ? 'bg-[var(--color-brand)] text-white' : 'bg-[var(--color-bg)] text-[var(--color-muted)]'
+                  }`}
+                >
+                  <Icon path={choice.icon} className="h-[18px] w-[18px]" />
+                </span>
+              ) : null}
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-[var(--color-ink)]">{choice.label}</span>
+                {choice.hint ? <span className="mt-0.5 block text-xs text-[var(--color-muted)]">{choice.hint}</span> : null}
+              </span>
+            </label>
+          );
+        })}
+      </div>
     </div>
   );
 }
 
-const VALUE_TYPES: ParameterValueType[] = ['number', 'integer', 'boolean', 'text', 'option', 'rating'];
-const SCORING_METHODS: ScoringMethod[] = ['none', 'points', 'linear', 'bands', 'option_map'];
+function OptionsEditor({
+  rows,
+  scored,
+  error,
+  onChange,
+}: {
+  rows: OptionRow[];
+  scored: boolean;
+  error?: string;
+  onChange: (rows: OptionRow[]) => void;
+}) {
+  const [focusKey, setFocusKey] = useState<number>();
+  const change = (key: number, patch: Partial<OptionRow>) => onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
+  const add = () => {
+    const row = newOption();
+    setFocusKey(row.key);
+    onChange([...rows, row]);
+  };
+  // Enter in a row would otherwise save the whole parameter before the list is finished.
+  const addOnEnter = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    add();
+  };
+  return (
+    <div className="space-y-2.5">
+      {rows.map((row, index) => (
+        <div key={row.key} className="flex items-center gap-2.5">
+          <span className="w-5 shrink-0 text-center text-xs font-semibold tabular-nums text-[var(--color-muted)]" aria-hidden>
+            {index + 1}
+          </span>
+          <div className="min-w-0 flex-1">
+            <TextInput
+              className="w-full"
+              aria-label={`Option ${index + 1}`}
+              placeholder="Option"
+              value={row.label}
+              autoFocus={row.key === focusKey}
+              onKeyDown={addOnEnter}
+              onChange={(e) => change(row.key, { label: e.target.value })}
+            />
+          </div>
+          {scored ? (
+            <div className="w-24 shrink-0">
+              <TextInput
+                className="w-full"
+                aria-label={`Score for option ${index + 1}`}
+                placeholder="Score"
+                inputMode="decimal"
+                value={row.score}
+                onKeyDown={addOnEnter}
+                onChange={(e) => change(row.key, { score: e.target.value })}
+              />
+            </div>
+          ) : null}
+          <button
+            type="button"
+            aria-label={`Remove option ${index + 1}`}
+            title="Remove"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[var(--color-muted)] transition-colors hover:bg-red-50 hover:text-[var(--color-danger)]"
+            onClick={() => onChange(rows.filter((item) => item.key !== row.key))}
+          >
+            <Icon path="M6 6l12 12M18 6 6 18" />
+          </button>
+        </div>
+      ))}
+      <button
+        type="button"
+        onClick={add}
+        className="ml-[30px] inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand-tint)]"
+      >
+        <Icon path="M12 5v14M5 12h14" />
+        Add option
+      </button>
+      {error ? (
+        <p role="alert" className="text-sm text-[var(--color-danger)]">
+          {error}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 export function ParametersPage() {
   const access = useConfigAccess();
@@ -818,7 +604,6 @@ export function ParametersPage() {
   const [search, setSearch] = useState('');
   const [applied, setApplied] = useState('');
   const { offset, setOffset, limit, setLimit } = useListPaging();
-  const sports = useQuery({ queryKey: ['sports'], queryFn: () => api<{ items: NamedItem[] }>('/v1/sports') });
   const query = useQuery({
     queryKey: ['parameters'],
     queryFn: () => api<{ items: ParameterRow[] }>('/v1/parameters'),
@@ -827,20 +612,16 @@ export function ParametersPage() {
     () =>
       itemsAsList(query.data?.items, {
         search: applied,
-        match: (row, value) => `${row.code} ${row.name} ${row.valueType ?? ''}`.toLowerCase().includes(value),
+        match: (row, value) => `${row.code} ${row.name} ${valueTypeLabel(row.valueType)}`.toLowerCase().includes(value),
         limit,
         offset,
       }),
     [query.data, applied, limit, offset],
   );
-  const sportName = (id: string | null) => sports.data?.items.find((item) => item.id === id)?.name ?? 'All sports';
 
   return (
     <div>
       <PageHeader title="Parameters" />
-      <p className="mb-4 text-sm text-[var(--color-muted)]">
-        Each definition change creates a new immutable version. Existing records keep the version they were captured with.
-      </p>
       <FilterBar
         search={search}
         onSearchChange={setSearch}
@@ -865,8 +646,7 @@ export function ParametersPage() {
         columns={[
           { id: 'code', header: 'Code', cell: (row) => row.code },
           { id: 'name', header: 'Name', cell: (row) => row.name },
-          { id: 'sport', header: 'Sport', cell: (row) => sportName(row.sportId) },
-          { id: 'type', header: 'Type', cell: (row) => row.valueType ?? '—' },
+          { id: 'type', header: 'Type', cell: (row) => valueTypeLabel(row.valueType) },
           { id: 'version', header: 'Version', priority: 'primary', cell: (row) => (row.version ? `v${row.version}` : '—') },
           { id: 'status', header: 'Status', priority: 'primary', cell: (row) => <StatusBadge status={row.status} /> },
         ]}
@@ -877,13 +657,17 @@ export function ParametersPage() {
 
 export function ParameterFormPage() {
   const { id } = useParams();
-  const isNew = !id || id === 'new';
   const navigate = useNavigate();
+  return <ParameterForm id={id === 'new' ? undefined : id} onClose={() => navigate('/config/parameters')} />;
+}
+
+/** With `onCreated` it is laid out for a popup, and the caller gets the new parameter. */
+function ParameterForm({ id, onClose, onCreated }: { id?: string; onClose: () => void; onCreated?: (created: ParameterRow) => void }) {
+  const isNew = !id;
+  const popup = Boolean(onCreated);
   const access = useConfigAccess();
   const queryClient = useQueryClient();
-  const sports = useQuery({ queryKey: ['sports'], queryFn: () => api<{ items: NamedItem[] }>('/v1/sports') });
   const units = useQuery({ queryKey: ['measurement-units'], queryFn: () => api<{ items: UnitItem[] }>('/v1/measurement-units') });
-  const optionSets = useQuery({ queryKey: ['option-sets'], queryFn: () => api<{ items: OptionSet[] }>('/v1/option-sets') });
   const detail = useQuery({
     queryKey: ['parameter', id],
     queryFn: () => api<ParameterDetail>(`/v1/parameters/${id}`),
@@ -892,17 +676,18 @@ export function ParameterFormPage() {
   const [form, setForm] = useState({
     name: '',
     code: '',
-    sportId: '',
     status: 'active',
     valueType: 'number' as ParameterValueType,
     unitId: '',
-    optionSetId: '',
     minValue: '',
     maxValue: '',
     scoringMethod: 'none' as ScoringMethod,
     points: '',
     higherIsBetter: true,
   });
+  const [options, setOptions] = useState<OptionRow[]>(() => [newOption(), newOption()]);
+  const [optionsError, setOptionsError] = useState<string>();
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [hydrated, setHydrated] = useState(false);
   const [codeError, setCodeError] = useState<string>();
 
@@ -910,14 +695,17 @@ export function ParameterFormPage() {
     const row = detail.data;
     if (!row || hydrated) return;
     const current = row.currentVersion;
+    if (current?.options.length) {
+      setOptions(
+        current.options.map(({ code, label, score }) => ({ ...newOption(), code, label, score: score === null ? '' : String(score) })),
+      );
+    }
     setForm({
       name: row.name,
       code: row.code,
-      sportId: row.sportId ?? '',
       status: row.status,
       valueType: (current?.valueType ?? 'number') as ParameterValueType,
       unitId: current?.unitId ?? '',
-      optionSetId: current?.optionSetId ?? '',
       minValue: current?.minValue ?? '',
       maxValue: current?.maxValue ?? '',
       scoringMethod: (current?.scoringMethod ?? 'none') as ScoringMethod,
@@ -927,57 +715,88 @@ export function ParameterFormPage() {
     setHydrated(true);
   }, [detail.data, hydrated]);
 
+  const current = detail.data?.currentVersion;
+  const numeric = isNumeric(form.valueType);
+  const scored = form.scoringMethod === 'option_map';
+  // A saved method stays available even when it is no longer offered for this value type.
+  const scoringMethods = VALUE_TYPES[form.valueType].scoring.slice();
+  if (current?.valueType === form.valueType && !scoringMethods.includes(current.scoringMethod)) scoringMethods.push(current.scoringMethod);
+
+  const changeValueType = (valueType: ParameterValueType) => {
+    const saved = current?.valueType === valueType ? current.scoringMethod : undefined;
+    const keep = VALUE_TYPES[valueType].scoring.includes(form.scoringMethod) || saved === form.scoringMethod;
+    setForm({ ...form, valueType, scoringMethod: keep ? form.scoringMethod : (saved ?? 'none') });
+    setOptions(optionsForType(valueType, options));
+    setOptionsError(undefined);
+    setFieldErrors({});
+  };
+
+  // Fields hidden for this value type keep what was typed, in case the user switches back, but are not sent.
   const definition = {
     valueType: form.valueType,
-    unitId: form.unitId || null,
-    optionSetId: form.optionSetId || null,
-    minValue: form.minValue === '' ? null : Number(form.minValue),
-    maxValue: form.maxValue === '' ? null : Number(form.maxValue),
+    unitId: (numeric && form.unitId) || null,
+    ...(hasOptions(form.valueType) ? { options: optionsPayload(options, scored) } : {}),
+    minValue: !numeric || form.minValue.trim() === '' ? null : Number(form.minValue),
+    maxValue: !numeric || form.maxValue.trim() === '' ? null : Number(form.maxValue),
     scoringMethod: form.scoringMethod,
     scoringConfig: {
-      ...(form.points !== '' ? { points: Number(form.points) } : {}),
-      higherIsBetter: form.higherIsBetter,
+      ...(form.scoringMethod === 'points' && form.points.trim() !== '' ? { points: Number(form.points) } : {}),
+      ...(form.scoringMethod === 'linear' ? { higherIsBetter: form.higherIsBetter } : {}),
+      ...(form.scoringMethod === 'bands' ? { bands: current?.scoringConfig?.bands } : {}),
     },
   };
+  const definitionChanged =
+    !current ||
+    current.valueType !== form.valueType ||
+    (numeric &&
+      ((current.unitId ?? '') !== form.unitId ||
+        String(current.minValue ?? '') !== form.minValue ||
+        String(current.maxValue ?? '') !== form.maxValue)) ||
+    (hasOptions(form.valueType) &&
+      JSON.stringify(definition.options) !==
+        JSON.stringify(
+          current.options.map(({ code, label, score }) => ({ code, label, ...(scored && score !== null ? { score } : {}) })),
+        )) ||
+    current.scoringMethod !== form.scoringMethod ||
+    (form.scoringMethod === 'points' && String(current.scoringConfig?.points ?? '') !== form.points) ||
+    (form.scoringMethod === 'linear' && (current.scoringConfig?.higherIsBetter !== false) !== form.higherIsBetter);
+
+  const unitSymbol = units.data?.items.find((unit) => unit.id === form.unitId)?.symbol;
+  const nextVersion = !isNew && hydrated && definitionChanged ? (detail.data?.version ?? 0) + 1 : null;
 
   const save = useMutation({
     mutationFn: () => {
       if (isNew) {
-        return api('/v1/parameters', {
+        return api<ParameterRow>('/v1/parameters', {
           method: 'POST',
           body: JSON.stringify({
             name: form.name.trim(),
             code: form.code.trim() || slugCode(form.name),
-            sportId: form.sportId || null,
             definition,
           }),
         });
       }
-      const current = detail.data?.currentVersion;
-      const definitionChanged =
-        !current ||
-        current.valueType !== form.valueType ||
-        (current.unitId ?? '') !== form.unitId ||
-        (current.optionSetId ?? '') !== form.optionSetId ||
-        String(current.minValue ?? '') !== form.minValue ||
-        String(current.maxValue ?? '') !== form.maxValue ||
-        current.scoringMethod !== form.scoringMethod ||
-        String(current.scoringConfig?.points ?? '') !== form.points ||
-        (current.scoringConfig?.higherIsBetter !== false) !== form.higherIsBetter;
-      return api(`/v1/parameters/${id}`, {
+      return api<ParameterRow>(`/v1/parameters/${id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: form.name.trim(),
-          sportId: form.sportId || null,
           status: form.status,
           ...(definitionChanged ? { definition } : {}),
         }),
       });
     },
-    onSuccess: () => {
+    onSuccess: (row) => {
       feedback.success(isNew ? 'Parameter created.' : 'Parameter saved.');
+      // Lets the caller show the new parameter before the list has been fetched again.
+      if (onCreated) {
+        queryClient.setQueryData<{ items: ParameterRow[] }>(['parameters'], (list) => list && { items: [...list.items, row] });
+      }
       void queryClient.invalidateQueries({ queryKey: ['parameters'] });
-      navigate('/config/parameters');
+      void queryClient.invalidateQueries({ queryKey: ['option-sets'] });
+      // The form fills in once, so a cached copy would show the values from before this save.
+      queryClient.removeQueries({ queryKey: ['parameter', id] });
+      onCreated?.(row);
+      onClose();
     },
     onError: (error) => {
       setCodeError(codeFieldMessage(error));
@@ -985,137 +804,215 @@ export function ParameterFormPage() {
     },
   });
 
+  const limitField = (key: 'minValue' | 'maxValue', label: string, inputId: string) => (
+    <FormField label={label} htmlFor={inputId} error={fieldErrors[key]}>
+      <div className="relative">
+        <TextInput
+          id={inputId}
+          className={`w-full ${unitSymbol ? 'pr-14' : ''}`}
+          inputMode="decimal"
+          placeholder="No limit"
+          value={form[key]}
+          onChange={(e) => {
+            setFieldErrors({ ...fieldErrors, [key]: undefined });
+            setForm({ ...form, [key]: e.target.value });
+          }}
+        />
+        {unitSymbol ? (
+          <span className="pointer-events-none absolute inset-y-0 right-3.5 flex items-center text-sm text-[var(--color-muted)]">
+            {unitSymbol}
+          </span>
+        ) : null}
+      </div>
+    </FormField>
+  );
+
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      <PageHeader
-        title={isNew ? 'New parameter' : `Edit ${detail.data?.name ?? 'parameter'}`}
-        description={
-          isNew
-            ? 'Creates version 1 of this parameter.'
-            : `Current version v${detail.data?.version ?? 1}. Changing the definition creates a new version. Earlier assessments keep the old definition.`
-        }
-      />
-      {!isNew ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Saving a definition change publishes version {(detail.data?.version ?? 1) + 1}. Name and status updates do not create a version.
+    <form
+      className={popup ? 'ibilz-modal-form' : 'max-w-5xl space-y-5 pb-10'}
+      onSubmit={(event) => {
+        event.preventDefault();
+        // A rename must not be blocked by a definition saved before these checks existed.
+        const problem = definitionChanged && hasOptions(form.valueType) ? optionsProblem(options, scored) : undefined;
+        const problems: FieldErrors = definitionChanged ? numberProblems(form) : {};
+        if (!form.name.trim()) problems.name = 'Enter a name.';
+        setOptionsError(problem);
+        setFieldErrors(problems);
+        if (!problem && Object.keys(problems).length === 0) save.mutate();
+      }}
+    >
+      {popup ? null : (
+        <FormHeader
+          title={isNew ? 'New parameter' : (detail.data?.name ?? 'Parameter')}
+          version={detail.data?.version}
+          backLabel="Back to parameters"
+          onBack={onClose}
+          submitLabel={isNew ? 'Create parameter' : 'Save parameter'}
+          canSubmit={isNew ? access.canCreate : access.canEdit}
+          saving={save.isPending}
+          disabled={!isNew && !hydrated}
+        />
+      )}
+
+      {nextVersion ? (
+        <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Saving creates version {nextVersion}. Past results keep the version they were recorded with. Templates keep the old version until
+          you open and save them.
         </p>
       ) : null}
-      <form
-        className="space-y-4 rounded-xl border border-[var(--color-line)] bg-white p-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          save.mutate();
-        }}
+
+      <div
+        className={`divide-y divide-[var(--color-line)] ${
+          popup ? 'min-h-0 flex-1 overflow-y-auto' : 'rounded-2xl border border-[var(--color-line)] bg-white shadow-[var(--shadow-card)]'
+        }`}
       >
-        <div className="grid gap-4 sm:grid-cols-2">
-          <FormField label="Name" htmlFor="p-name" required>
-            <TextInput id="p-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </FormField>
-          <FormField label="Code" htmlFor="p-code" error={codeError}>
-            <TextInput
-              id="p-code"
-              value={form.code}
-              disabled={!isNew}
-              onChange={(e) => {
-                setCodeError(undefined);
-                setForm({ ...form, code: e.target.value });
+        <FormSection stacked={popup} title="Details" hint="What coaches see on the phone.">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <FormField label="Name" htmlFor="p-name" required error={fieldErrors.name}>
+              <TextInput
+                id="p-name"
+                placeholder="10 m sprint"
+                autoFocus={isNew}
+                value={form.name}
+                onChange={(e) => {
+                  setFieldErrors({ ...fieldErrors, name: undefined });
+                  setForm({ ...form, name: e.target.value });
+                }}
+              />
+            </FormField>
+            <FormField label="Code" htmlFor="p-code" error={codeError} help={isNew ? 'Made from the name if left empty.' : undefined}>
+              <TextInput
+                id="p-code"
+                className="disabled:bg-[var(--color-bg)] disabled:text-[var(--color-muted)]"
+                placeholder={slugCode(form.name)}
+                value={form.code}
+                disabled={!isNew}
+                onChange={(e) => {
+                  setCodeError(undefined);
+                  setForm({ ...form, code: e.target.value });
+                }}
+              />
+            </FormField>
+          </div>
+          {!isNew ? (
+            <Switch
+              aria-label="Active"
+              checked={form.status === 'active'}
+              onLabel="Active"
+              offLabel="Inactive"
+              onCheckedChange={(active) => setForm({ ...form, status: active ? 'active' : 'inactive' })}
+            />
+          ) : null}
+        </FormSection>
+
+        <FormSection stacked={popup} title="Value type" hint="What gets recorded for each player.">
+          <ChoiceCards
+            name="value-type"
+            label="Value type"
+            value={form.valueType}
+            choices={(Object.keys(VALUE_TYPES) as ParameterValueType[]).map((type) => ({ value: type, ...VALUE_TYPES[type] }))}
+            onChange={changeValueType}
+          />
+        </FormSection>
+
+        {numeric ? (
+          <FormSection stacked={popup} title="Unit and limits" hint="Values outside the limits are refused on the phone.">
+            <div className="grid gap-4 sm:grid-cols-3">
+              <FormField label="Unit" htmlFor="p-unit">
+                <SelectInput id="p-unit" value={form.unitId} onChange={(e) => setForm({ ...form, unitId: e.target.value })}>
+                  <option value="">None</option>
+                  {(units.data?.items ?? [])
+                    .filter((unit) => unit.status === 'active' || unit.id === form.unitId)
+                    .map((unit) => (
+                      <option key={unit.id} value={unit.id}>
+                        {unit.name} ({unit.symbol})
+                      </option>
+                    ))}
+                </SelectInput>
+              </FormField>
+              {limitField('minValue', 'Minimum', 'p-min')}
+              {limitField('maxValue', 'Maximum', 'p-max')}
+            </div>
+          </FormSection>
+        ) : null}
+
+        {scoringMethods.length > 1 ? (
+          <FormSection stacked={popup} title="Scoring" hint="How a recorded value becomes a score.">
+            <ChoiceCards
+              name="scoring"
+              label="Scoring"
+              value={form.scoringMethod}
+              choices={scoringMethods.map((method) => ({
+                value: method,
+                label: SCORING[method].label,
+                hint: method === 'points' && form.valueType === 'boolean' ? 'Given when the answer is Yes' : SCORING[method].hint,
+              }))}
+              onChange={(scoringMethod) => {
+                setFieldErrors({});
+                setOptionsError(undefined);
+                setForm({ ...form, scoringMethod });
               }}
             />
-          </FormField>
-          <FormField label="Sport" htmlFor="p-sport">
-            <SelectInput id="p-sport" value={form.sportId} onChange={(e) => setForm({ ...form, sportId: e.target.value })}>
-              <option value="">All sports</option>
-              {(sports.data?.items ?? []).map((sport) => (
-                <option key={sport.id} value={sport.id}>
-                  {sport.name}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Value type" htmlFor="p-type">
-            <SelectInput
-              id="p-type"
-              value={form.valueType}
-              onChange={(e) => setForm({ ...form, valueType: e.target.value as ParameterValueType })}
-            >
-              {VALUE_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Unit" htmlFor="p-unit">
-            <SelectInput id="p-unit" value={form.unitId} onChange={(e) => setForm({ ...form, unitId: e.target.value })}>
-              <option value="">None</option>
-              {(units.data?.items ?? []).map((unit) => (
-                <option key={unit.id} value={unit.id}>
-                  {unit.name} ({unit.symbol})
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Option set" htmlFor="p-options">
-            <SelectInput id="p-options" value={form.optionSetId} onChange={(e) => setForm({ ...form, optionSetId: e.target.value })}>
-              <option value="">None</option>
-              {(optionSets.data?.items ?? []).map((set) => (
-                <option key={set.id} value={set.id}>
-                  {set.name}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Minimum" htmlFor="p-min">
-            <TextInput id="p-min" value={form.minValue} onChange={(e) => setForm({ ...form, minValue: e.target.value })} />
-          </FormField>
-          <FormField label="Maximum" htmlFor="p-max">
-            <TextInput id="p-max" value={form.maxValue} onChange={(e) => setForm({ ...form, maxValue: e.target.value })} />
-          </FormField>
-          <FormField label="Scoring" htmlFor="p-score">
-            <SelectInput
-              id="p-score"
-              value={form.scoringMethod}
-              onChange={(e) => setForm({ ...form, scoringMethod: e.target.value as ScoringMethod })}
-            >
-              {SCORING_METHODS.map((method) => (
-                <option key={method} value={method}>
-                  {method}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Points" htmlFor="p-points">
-            <TextInput id="p-points" value={form.points} onChange={(e) => setForm({ ...form, points: e.target.value })} />
-          </FormField>
-        </div>
-        <label className="flex items-center gap-2 text-sm text-[var(--color-ink)]">
-          <input
-            type="checkbox"
-            checked={form.higherIsBetter}
-            onChange={(e) => setForm({ ...form, higherIsBetter: e.target.checked })}
-          />
-          Higher values are better
-        </label>
-        {!isNew ? (
-          <FormField label="Status" htmlFor="p-status">
-            <SelectInput id="p-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </SelectInput>
-          </FormField>
+            {form.scoringMethod === 'points' ? (
+              <div className="max-w-[220px]">
+                <FormField
+                  label={form.valueType === 'boolean' ? 'Points for Yes' : 'Points'}
+                  htmlFor="p-points"
+                  error={fieldErrors.points}
+                >
+                  <TextInput
+                    id="p-points"
+                    inputMode="decimal"
+                    placeholder="1"
+                    value={form.points}
+                    onChange={(e) => setForm({ ...form, points: e.target.value })}
+                  />
+                </FormField>
+              </div>
+            ) : null}
+            {form.scoringMethod === 'linear' ? (
+              <div className="space-y-2">
+                <p className="text-sm font-medium text-[var(--color-ink)]">Best result</p>
+                <ChoiceCards
+                  name="direction"
+                  label="Best result"
+                  value={form.higherIsBetter ? 'higher' : 'lower'}
+                  choices={[
+                    { value: 'higher', label: 'Higher is better', hint: 'Like jump height' },
+                    { value: 'lower', label: 'Lower is better', hint: 'Like sprint time' },
+                  ]}
+                  onChange={(direction) => setForm({ ...form, higherIsBetter: direction === 'higher' })}
+                />
+              </div>
+            ) : null}
+          </FormSection>
         ) : null}
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={() => navigate('/config/parameters')}>
+
+        {hasOptions(form.valueType) ? (
+          <FormSection stacked={popup} title="Options" hint="Shown on the phone in this order. Press Enter to add the next one.">
+            <OptionsEditor
+              rows={options}
+              scored={scored}
+              error={optionsError}
+              onChange={(rows) => {
+                setOptionsError(undefined);
+                setOptions(rows);
+              }}
+            />
+          </FormSection>
+        ) : null}
+      </div>
+      {popup ? (
+        <div className="ibilz-modal-form__foot flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          {(isNew ? access.canCreate : access.canEdit) ? (
-            <Button type="submit" disabled={save.isPending || !form.name.trim()}>
-              {isNew ? 'Create parameter' : 'Save parameter'}
-            </Button>
-          ) : null}
+          <Button type="submit" loading={save.isPending}>
+            Create and add
+          </Button>
         </div>
-      </form>
-    </div>
+      ) : null}
+    </form>
   );
 }
 
@@ -1143,9 +1040,6 @@ export function TemplatesPage() {
   return (
     <div>
       <PageHeader title="Templates" />
-      <p className="mb-4 text-sm text-[var(--color-muted)]">
-        Assessment, evaluation, and match templates. Changing the selected parameters creates a new version.
-      </p>
       <FilterBar
         search={search}
         onSearchChange={setSearch}
@@ -1179,24 +1073,48 @@ export function TemplatesPage() {
   );
 }
 
+const TEMPLATE_KINDS: Array<{ value: TemplateKind; label: string; hint: string; icon: string }> = [
+  { value: 'assessment', label: 'Assessment', hint: 'Tests and measurements', icon: VALUE_TYPES.number.icon },
+  { value: 'evaluation', label: 'Evaluation', hint: "A coach's review of a player", icon: VALUE_TYPES.rating.icon },
+  { value: 'match', label: 'Match', hint: 'Buttons to tap on match day', icon: 'M5 21V4M5 5h13l-3 4 3 4H5' },
+];
+
+function RowButton({ label, path, disabled, onClick }: { label: string; path: string; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="grid h-8 w-8 place-items-center rounded-lg text-[var(--color-muted)] transition-colors hover:bg-[var(--color-bg)] hover:text-[var(--color-ink)] disabled:pointer-events-none disabled:opacity-30"
+    >
+      <Icon path={path} />
+    </button>
+  );
+}
+
 export function TemplateBuilderPage() {
   const { id } = useParams();
   const isNew = !id || id === 'new';
   const navigate = useNavigate();
   const access = useConfigAccess();
   const queryClient = useQueryClient();
-  const sports = useQuery({ queryKey: ['sports'], queryFn: () => api<{ items: NamedItem[] }>('/v1/sports') });
   const parameters = useQuery({ queryKey: ['parameters'], queryFn: () => api<{ items: ParameterRow[] }>('/v1/parameters') });
   const optionSets = useQuery({ queryKey: ['option-sets'], queryFn: () => api<{ items: OptionSet[] }>('/v1/option-sets') });
+  const units = useQuery({ queryKey: ['measurement-units'], queryFn: () => api<{ items: UnitItem[] }>('/v1/measurement-units') });
   const detail = useQuery({
     queryKey: ['template', id],
     queryFn: () => api<TemplateDetail>(`/v1/templates/${id}`),
     enabled: !isNew,
   });
-  const [form, setForm] = useState({ name: '', code: '', kind: 'assessment' as TemplateKind, sportId: '', status: 'active' });
+  const [form, setForm] = useState({ name: '', code: '', kind: 'assessment' as TemplateKind, status: 'active' });
   const [selected, setSelected] = useState<Array<{ parameterId: string; required: boolean }>>([]);
   const [codeError, setCodeError] = useState<string>();
   const [hydrated, setHydrated] = useState(false);
+  const [search, setSearch] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [errors, setErrors] = useState<{ name?: string; parameters?: string }>({});
 
   useEffect(() => {
     const row = detail.data;
@@ -1205,7 +1123,6 @@ export function TemplateBuilderPage() {
       name: row.name,
       code: row.code,
       kind: row.kind,
-      sportId: row.sportId ?? '',
       status: row.status,
     });
     setSelected(
@@ -1217,19 +1134,30 @@ export function TemplateBuilderPage() {
     setHydrated(true);
   }, [detail.data, hydrated]);
 
-  const preview = selected
-    .map((item) => parameters.data?.items.find((parameter) => parameter.id === item.parameterId))
-    .filter((item): item is ParameterRow => Boolean(item));
+  const all = parameters.data?.items ?? [];
+  // `index` is the place in `selected`, which can hold a parameter that is no longer in the list.
+  const chosen = selected.flatMap((item, index) => {
+    const parameter = all.find((row) => row.id === item.parameterId);
+    return parameter ? [{ ...item, index, parameter }] : [];
+  });
+  const available = all.filter((row) => row.status === 'active' && !selected.some((item) => item.parameterId === row.id));
+  const needle = search.trim().toLowerCase();
+  const matching = available.filter((row) => `${row.name} ${valueTypeLabel(row.valueType)}`.toLowerCase().includes(needle));
+
+  const definition = {
+    parameters: selected.map((item, index) => ({ parameterId: item.parameterId, required: item.required, sortOrder: index })),
+  };
+  const saved = (detail.data?.currentVersion?.definition.parameters ?? []).slice().sort((a, b) => a.sortOrder - b.sortOrder);
+  const selectionChanged =
+    JSON.stringify(saved.map(({ parameterId, required }) => ({ parameterId, required }))) !== JSON.stringify(selected);
+  const outdated = saved.some((item) => {
+    const latest = all.find((row) => row.id === item.parameterId)?.versionId;
+    return latest && latest !== item.parameterVersionId;
+  });
+  const definitionChanged = selectionChanged || outdated;
 
   const save = useMutation({
     mutationFn: () => {
-      const definition = {
-        parameters: selected.map((item, index) => ({
-          parameterId: item.parameterId,
-          required: item.required,
-          sortOrder: index,
-        })),
-      };
       if (isNew) {
         return api('/v1/templates', {
           method: 'POST',
@@ -1237,29 +1165,23 @@ export function TemplateBuilderPage() {
             name: form.name.trim(),
             code: form.code.trim() || slugCode(form.name),
             kind: form.kind,
-            sportId: form.sportId || null,
             definition,
           }),
         });
       }
-      const currentIds = (detail.data?.currentVersion?.definition.parameters ?? []).map((item) => item.parameterId).join(',');
-      const nextIds = selected.map((item) => item.parameterId).join(',');
-      const requiredChanged =
-        JSON.stringify((detail.data?.currentVersion?.definition.parameters ?? []).map((item) => item.required)) !==
-        JSON.stringify(selected.map((item) => item.required));
       return api(`/v1/templates/${id}`, {
         method: 'PATCH',
         body: JSON.stringify({
           name: form.name.trim(),
-          sportId: form.sportId || null,
           status: form.status,
-          ...(currentIds !== nextIds || requiredChanged ? { definition } : {}),
+          ...(definitionChanged ? { definition } : {}),
         }),
       });
     },
     onSuccess: () => {
       feedback.success(isNew ? 'Template created.' : 'Template saved.');
       void queryClient.invalidateQueries({ queryKey: ['templates'] });
+      queryClient.removeQueries({ queryKey: ['template', id] });
       navigate('/config/templates');
     },
     onError: (error) => {
@@ -1268,168 +1190,287 @@ export function TemplateBuilderPage() {
     },
   });
 
-  const toggleParameter = (parameterId: string) => {
-    setSelected((current) =>
-      current.some((item) => item.parameterId === parameterId)
-        ? current.filter((item) => item.parameterId !== parameterId)
-        : [...current, { parameterId, required: true }],
-    );
+  const pick = (next: typeof selected) => {
+    setErrors({ ...errors, parameters: undefined });
+    setSelected(next);
   };
+  const move = (index: number, by: number) => {
+    const next = selected.slice();
+    const [item] = next.splice(index, 1);
+    next.splice(index + by, 0, item!);
+    pick(next);
+  };
+  const isMatch = form.kind === 'match';
 
   return (
-    <div className="space-y-5">
-      <PageHeader
-        title={isNew ? 'New template' : `Edit ${detail.data?.name ?? 'template'}`}
-        description={
-          isNew
-            ? 'Pick parameters and preview the form coaches will fill.'
-            : `Current version v${detail.data?.version ?? 1}. Changing parameters or required flags creates a new version.`
-        }
-      />
-      {!isNew ? (
-        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Saving a parameter change publishes version {(detail.data?.version ?? 1) + 1}. Records already captured stay on the earlier version.
-        </p>
-      ) : null}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <form
-          className="space-y-4 rounded-xl border border-[var(--color-line)] bg-white p-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-        >
-          <FormField label="Name" htmlFor="t-name" required>
-            <TextInput id="t-name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </FormField>
-          <FormField label="Code" htmlFor="t-code" error={codeError}>
-            <TextInput
-              id="t-code"
-              value={form.code}
-              disabled={!isNew}
-              onChange={(e) => {
-                setCodeError(undefined);
-                setForm({ ...form, code: e.target.value });
-              }}
-            />
-          </FormField>
-          <FormField label="Kind" htmlFor="t-kind">
-            <SelectInput
-              id="t-kind"
-              value={form.kind}
-              disabled={!isNew}
-              onChange={(e) => setForm({ ...form, kind: e.target.value as TemplateKind })}
-            >
-              <option value="assessment">Assessment</option>
-              <option value="evaluation">Evaluation</option>
-              <option value="match">Match</option>
-            </SelectInput>
-          </FormField>
-          <FormField label="Sport" htmlFor="t-sport">
-            <SelectInput id="t-sport" value={form.sportId} onChange={(e) => setForm({ ...form, sportId: e.target.value })}>
-              <option value="">All sports</option>
-              {(sports.data?.items ?? []).map((sport) => (
-                <option key={sport.id} value={sport.id}>
-                  {sport.name}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <div>
-            <p className="mb-2 text-sm font-semibold text-[var(--color-ink)]">Parameters</p>
-            <div className="max-h-72 space-y-2 overflow-auto rounded-lg border border-[var(--color-line)] p-3">
-              {(parameters.data?.items ?? []).map((parameter) => {
-                const checked = selected.some((item) => item.parameterId === parameter.id);
-                const current = selected.find((item) => item.parameterId === parameter.id);
-                return (
-                  <label key={parameter.id} className="flex items-center justify-between gap-3 text-sm">
-                    <span className="flex items-center gap-2">
-                      <input type="checkbox" checked={checked} onChange={() => toggleParameter(parameter.id)} />
-                      {parameter.name}
-                      <span className="text-[var(--color-muted)]">({parameter.valueType})</span>
-                    </span>
-                    {checked ? (
-                      <span className="flex items-center gap-1 text-xs text-[var(--color-muted)]">
-                        <input
-                          type="checkbox"
-                          checked={current?.required ?? true}
-                          onChange={(e) =>
-                            setSelected((rows) =>
-                              rows.map((row) =>
-                                row.parameterId === parameter.id ? { ...row, required: e.target.checked } : row,
-                              ),
-                            )
-                          }
-                        />
-                        Required
-                      </span>
-                    ) : null}
-                  </label>
-                );
-              })}
-            </div>
-          </div>
-          {!isNew ? (
-            <FormField label="Status" htmlFor="t-status">
-              <SelectInput id="t-status" value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </SelectInput>
-            </FormField>
-          ) : null}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => navigate('/config/templates')}>
-              Cancel
-            </Button>
-            {(isNew ? access.canCreate : access.canEdit) ? (
-              <Button type="submit" disabled={save.isPending || !form.name.trim() || selected.length === 0}>
-                {isNew ? 'Create template' : 'Save template'}
-              </Button>
-            ) : null}
-          </div>
-        </form>
-        <section className="rounded-xl border border-[var(--color-line)] bg-white p-5">
-          <h2 className="mb-3 text-base font-semibold text-[var(--color-ink)]">Preview</h2>
-          {preview.length === 0 ? (
-            <p className="text-sm text-[var(--color-muted)]">Select parameters to preview the form.</p>
-          ) : (
-            <div className="space-y-3">
-              {preview.map((parameter) => (
-                <FormField
-                  key={parameter.id}
-                  label={`${parameter.name}${selected.find((item) => item.parameterId === parameter.id)?.required ? ' *' : ''}`}
-                  htmlFor={`preview-${parameter.id}`}
-                >
-                  {parameter.valueType === 'boolean' ? (
-                    <SelectInput id={`preview-${parameter.id}`} defaultValue="">
-                      <option value="">Select</option>
-                      <option value="yes">Yes</option>
-                      <option value="no">No</option>
-                    </SelectInput>
-                  ) : parameter.valueType === 'option' || parameter.valueType === 'rating' ? (
-                    <SelectInput id={`preview-${parameter.id}`} defaultValue="">
-                      <option value="">Select</option>
-                      {(optionSets.data?.items.find((set) => set.id === parameter.optionSetId)?.items ?? [])
-                        .filter((item) => item.status === 'active')
-                        .map((item) => (
-                          <option key={item.id} value={item.code}>
-                            {item.label}
-                          </option>
-                        ))}
-                    </SelectInput>
-                  ) : (
-                    <TextInput
-                      id={`preview-${parameter.id}`}
-                      placeholder={parameter.valueType === 'text' ? 'Text' : 'Number'}
-                    />
-                  )}
+    <>
+      <form
+        className="max-w-6xl space-y-5 pb-10"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const problems = {
+            ...(form.name.trim() ? {} : { name: 'Enter a name.' }),
+            ...(selected.length ? {} : { parameters: 'Add at least one parameter.' }),
+          };
+          setErrors(problems);
+          if (Object.keys(problems).length === 0) save.mutate();
+        }}
+      >
+        <FormHeader
+          title={isNew ? 'New template' : (detail.data?.name ?? 'Template')}
+          version={detail.data?.version}
+          backLabel="Back to templates"
+          onBack={() => navigate('/config/templates')}
+          submitLabel={isNew ? 'Create template' : 'Save template'}
+          canSubmit={isNew ? access.canCreate : access.canEdit}
+          saving={save.isPending}
+          disabled={!isNew && (!hydrated || !parameters.data)}
+        />
+
+        {!isNew && hydrated && definitionChanged ? (
+          <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {outdated ? 'Some parameters changed since this template was last saved. ' : ''}
+            Saving creates version {(detail.data?.version ?? 0) + 1} with the latest version of each parameter. Past results keep the version they
+            were recorded with.
+          </p>
+        ) : null}
+
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="divide-y divide-[var(--color-line)] rounded-2xl border border-[var(--color-line)] bg-white shadow-[var(--shadow-card)]">
+            <FormSection stacked title="Details" hint="The name coaches see on the phone.">
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField label="Name" htmlFor="t-name" required error={errors.name}>
+                  <TextInput
+                    id="t-name"
+                    placeholder="Speed test"
+                    autoFocus={isNew}
+                    value={form.name}
+                    onChange={(e) => {
+                      setErrors({ ...errors, name: undefined });
+                      setForm({ ...form, name: e.target.value });
+                    }}
+                  />
                 </FormField>
-              ))}
+                <FormField label="Code" htmlFor="t-code" error={codeError} help={isNew ? 'Made from the name if left empty.' : undefined}>
+                  <TextInput
+                    id="t-code"
+                    className="disabled:bg-[var(--color-bg)] disabled:text-[var(--color-muted)]"
+                    placeholder={slugCode(form.name)}
+                    value={form.code}
+                    disabled={!isNew}
+                    onChange={(e) => {
+                      setCodeError(undefined);
+                      setForm({ ...form, code: e.target.value });
+                    }}
+                  />
+                </FormField>
+              </div>
+              {!isNew ? (
+                <Switch
+                  aria-label="Active"
+                  checked={form.status === 'active'}
+                  onLabel="Active"
+                  offLabel="Inactive"
+                  onCheckedChange={(active) => setForm({ ...form, status: active ? 'active' : 'inactive' })}
+                />
+              ) : null}
+            </FormSection>
+
+            <FormSection stacked title="Kind" hint={isNew ? 'Where coaches use it. This cannot be changed later.' : 'Set when the template was created.'}>
+              <ChoiceCards
+                name="kind"
+                label="Kind"
+                value={form.kind}
+                choices={TEMPLATE_KINDS.filter((kind) => isNew || kind.value === form.kind)}
+                onChange={(kind) => setForm({ ...form, kind })}
+              />
+            </FormSection>
+
+            <FormSection
+              stacked
+              title="Parameters"
+              hint={isMatch ? 'Each one is a button during the match, in this order.' : 'What coaches fill in, in this order.'}
+            >
+              {chosen.length ? (
+                <ul className="space-y-2">
+                  {chosen.map(({ parameter, required, index }) => (
+                    <li
+                      key={parameter.id}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[var(--color-line)] px-3 py-2"
+                    >
+                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[var(--color-brand-tint)] text-[var(--color-brand)]">
+                        <Icon path={VALUE_TYPES[parameter.valueType as ParameterValueType]?.icon ?? ''} />
+                      </span>
+                      <span className="min-w-[8rem] flex-1">
+                        <span className="block break-words text-sm font-semibold text-[var(--color-ink)]">{parameter.name}</span>
+                        <span className="block text-xs text-[var(--color-muted)]">
+                          {valueTypeLabel(parameter.valueType)}
+                          {parameter.status === 'active' ? '' : ' · Inactive'}
+                        </span>
+                      </span>
+                      {isMatch ? null : (
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={required}
+                          aria-label={`${parameter.name} is required`}
+                          title={required ? 'Click to make optional' : 'Click to make required'}
+                          onClick={() => pick(selected.map((item, i) => (i === index ? { ...item, required: !required } : item)))}
+                          className="inline-flex shrink-0 items-center gap-2 text-xs font-medium text-[var(--color-ink)]"
+                        >
+                          <span
+                            className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${required ? 'bg-[var(--color-brand)]' : 'bg-slate-300'}`}
+                            aria-hidden
+                          >
+                            <span className={`h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${required ? 'translate-x-4' : ''}`} />
+                          </span>
+                          <span className="w-14 text-left">{required ? 'Required' : 'Optional'}</span>
+                        </button>
+                      )}
+                      <span className="flex shrink-0">
+                        <RowButton label={`Move ${parameter.name} up`} path="m6 15 6-6 6 6" disabled={index === 0} onClick={() => move(index, -1)} />
+                        <RowButton
+                          label={`Move ${parameter.name} down`}
+                          path="m6 9 6 6 6-6"
+                          disabled={index === selected.length - 1}
+                          onClick={() => move(index, 1)}
+                        />
+                        <RowButton
+                          label={`Remove ${parameter.name}`}
+                          path="M6 6l12 12M18 6 6 18"
+                          onClick={() => pick(selected.filter((_, i) => i !== index))}
+                        />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {errors.parameters ? (
+                <p role="alert" className="text-sm text-[var(--color-danger)]">
+                  {errors.parameters}
+                </p>
+              ) : null}
+              {parameters.data ? (
+                <div className="space-y-3 rounded-xl bg-[var(--color-bg)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-medium text-[var(--color-muted)]">
+                      {available.length ? 'Click to add' : chosen.length ? 'All parameters are added.' : 'There are no active parameters yet.'}
+                    </p>
+                    {access.canCreate ? (
+                      <button
+                        type="button"
+                        onClick={() => setCreating(true)}
+                        className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-sm font-semibold text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand-tint)]"
+                      >
+                        <Icon path="M12 5v14M5 12h14" />
+                        New parameter
+                      </button>
+                    ) : null}
+                  </div>
+                  {available.length > 8 ? (
+                    <TextInput
+                      className="w-full"
+                      aria-label="Search parameters to add"
+                      placeholder="Search parameters"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && e.preventDefault()}
+                    />
+                  ) : null}
+                  {available.length ? (
+                    <div className="flex max-h-60 flex-wrap gap-2 overflow-auto">
+                      {matching.map((parameter) => (
+                        <button
+                          key={parameter.id}
+                          type="button"
+                          aria-label={`Add ${parameter.name}`}
+                          onClick={() => pick([...selected, { parameterId: parameter.id, required: true }])}
+                          className="inline-flex max-w-full items-center gap-2 rounded-lg border border-[var(--color-line)] bg-white px-3 py-2 text-sm font-medium text-[var(--color-ink)] transition-colors hover:border-[var(--color-brand)]"
+                        >
+                          <Icon path="M12 5v14M5 12h14" className="h-4 w-4 shrink-0 text-[var(--color-brand)]" />
+                          <span className="truncate">{parameter.name}</span>
+                          <span className="shrink-0 text-xs font-normal text-[var(--color-muted)]">{valueTypeLabel(parameter.valueType)}</span>
+                        </button>
+                      ))}
+                      {matching.length === 0 ? <p className="text-sm text-[var(--color-muted)]">No parameter matches.</p> : null}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </FormSection>
+          </div>
+
+          <aside
+            aria-label="Phone preview"
+            className="mx-auto w-full max-w-[300px] rounded-[34px] bg-[var(--color-ink)] p-2.5 shadow-[var(--shadow-card)] xl:sticky xl:top-5"
+          >
+            <div className="min-h-[440px] rounded-[26px] bg-white px-4 pb-6 pt-3">
+              <div className="mx-auto mb-4 h-1.5 w-16 rounded-full bg-[var(--color-line)]" aria-hidden />
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">Preview</p>
+              <p className="mb-4 truncate text-base font-bold text-[var(--color-ink)]">{form.name.trim() || 'Template name'}</p>
+              {chosen.length === 0 ? (
+                <p className="text-sm text-[var(--color-muted)]">Add parameters to see the form.</p>
+              ) : isMatch ? (
+                <div className="grid grid-cols-2 gap-2">
+                  {chosen.map(({ parameter }) => (
+                    <span
+                      key={parameter.id}
+                      className="grid min-h-14 place-items-center break-words rounded-xl bg-[var(--color-brand-tint)] p-2 text-center text-sm font-semibold text-[var(--color-brand-strong)]"
+                    >
+                      {parameter.name}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {chosen.map(({ parameter, required }) => {
+                    const unit = units.data?.items.find((item) => item.id === parameter.unitId)?.symbol;
+                    const choices =
+                      parameter.valueType === 'boolean'
+                        ? ['Yes', 'No']
+                        : hasOptions(parameter.valueType as ParameterValueType)
+                          ? (optionSets.data?.items.find((set) => set.id === parameter.optionSetId)?.items ?? [])
+                              .filter((item) => item.status === 'active')
+                              .map((item) => item.label)
+                          : null;
+                    return (
+                      <div key={parameter.id}>
+                        <p className="mb-1.5 text-sm font-medium text-[var(--color-ink)]">
+                          {parameter.name}
+                          {unit ? ` (${unit})` : ''}
+                          {required ? null : <span className="font-normal text-[var(--color-muted)]"> · optional</span>}
+                        </p>
+                        {choices ? (
+                          <div className="flex flex-wrap gap-1.5">
+                            {choices.map((choice) => (
+                              <span key={choice} className="rounded-lg border border-[var(--color-line)] px-3 py-1.5 text-sm text-[var(--color-ink)]">
+                                {choice}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="h-10 rounded-lg border border-[var(--color-line)]" />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          )}
-        </section>
-      </div>
-    </div>
+          </aside>
+        </div>
+      </form>
+      {/* Kept outside the template form, so saving a parameter does not also submit the template. */}
+      <Modal open={creating} title="New parameter" onOpenChange={setCreating} scrollForm className="w-[min(720px,94vw)]">
+        <ParameterForm
+          onClose={() => setCreating(false)}
+          onCreated={(row) => {
+            setErrors((shown) => ({ ...shown, parameters: undefined }));
+            setSelected((rows) => [...rows, { parameterId: row.id, required: true }]);
+          }}
+        />
+      </Modal>
+    </>
   );
 }
 
@@ -1440,7 +1481,6 @@ export function PerformanceTargetsPage() {
   const [form, setForm] = useState({
     parameterId: '',
     squadId: '',
-    sportId: '',
     comparison: 'gte' as TargetRow['comparison'],
     targetValue: '',
     minValue: '',
@@ -1449,7 +1489,6 @@ export function PerformanceTargetsPage() {
   });
   const queryClient = useQueryClient();
   const parameters = useQuery({ queryKey: ['parameters'], queryFn: () => api<{ items: ParameterRow[] }>('/v1/parameters') });
-  const sports = useQuery({ queryKey: ['sports'], queryFn: () => api<{ items: NamedItem[] }>('/v1/sports') });
   const squads = useQuery({ queryKey: ['squads'], queryFn: () => api<{ items: Array<{ id: string; name: string }> }>('/v1/squads') });
   const query = useQuery({
     queryKey: ['performance-targets'],
@@ -1464,7 +1503,6 @@ export function PerformanceTargetsPage() {
         body: JSON.stringify({
           parameterId: form.parameterId,
           squadId: form.squadId || null,
-          sportId: form.sportId || null,
           comparison: form.comparison,
           targetValue: form.targetValue === '' ? null : Number(form.targetValue),
           minValue: form.minValue === '' ? null : Number(form.minValue),
@@ -1484,7 +1522,7 @@ export function PerformanceTargetsPage() {
 
   return (
     <div>
-      <PageHeader title="Performance targets" description="Squad or sport targets for a parameter." />
+      <PageHeader title="Performance targets" description="Club or squad targets for a parameter." />
       <FilterBar
         search=""
         onSearchChange={() => undefined}
@@ -1498,7 +1536,6 @@ export function PerformanceTargetsPage() {
                 setForm({
                   parameterId: '',
                   squadId: '',
-                  sportId: '',
                   comparison: 'gte',
                   targetValue: '',
                   minValue: '',
@@ -1539,7 +1576,6 @@ export function PerformanceTargetsPage() {
                       setForm({
                         parameterId: row.parameterId,
                         squadId: row.squadId ?? '',
-                        sportId: row.sportId ?? '',
                         comparison: row.comparison,
                         targetValue: row.targetValue ?? '',
                         minValue: row.minValue ?? '',
@@ -1569,16 +1605,6 @@ export function PerformanceTargetsPage() {
               {(parameters.data?.items ?? []).map((parameter) => (
                 <option key={parameter.id} value={parameter.id}>
                   {parameter.name}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Sport" htmlFor="tg-sport">
-            <SelectInput id="tg-sport" value={form.sportId} onChange={(e) => setForm({ ...form, sportId: e.target.value })}>
-              <option value="">Any sport</option>
-              {(sports.data?.items ?? []).map((sport) => (
-                <option key={sport.id} value={sport.id}>
-                  {sport.name}
                 </option>
               ))}
             </SelectInput>

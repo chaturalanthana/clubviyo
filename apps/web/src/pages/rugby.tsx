@@ -44,10 +44,7 @@ type Squad = {
   status: string;
   ageGroupId: string | null;
   seasonId: string | null;
-  sportId: string | null;
 };
-
-type Sport = { id: string; name: string; status: string };
 
 type Staff = {
   id: string;
@@ -252,7 +249,7 @@ export function SquadsPage() {
   const [applied, setApplied] = useState('');
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Squad | null>(null);
-  const [form, setForm] = useState({ name: '', ageGroupId: '', seasonId: '', sportId: '', status: 'active' });
+  const [form, setForm] = useState({ name: '', ageGroupId: '', seasonId: '', status: 'active' });
   const { offset, setOffset, limit, setLimit } = useListPaging();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -262,14 +259,6 @@ export function SquadsPage() {
     queryKey: ['seasons'],
     queryFn: () => api<{ items: Array<{ id: string; name: string }> }>('/v1/seasons'),
   });
-  const sports = useQuery({ queryKey: ['sports'], queryFn: () => api<{ items: Sport[] }>('/v1/sports') });
-  const sportLabel = (id: string) => {
-    if (sports.isLoading) return 'Loading…';
-    const sport = sports.data?.items.find((item) => item.id === id);
-    if (!sport) return 'Unknown sport';
-    return sport.status === 'active' ? sport.name : `${sport.name} (inactive)`;
-  };
-  const activeSports = (sports.data?.items ?? []).filter((item) => item.status === 'active');
   const data = useMemo(
     () =>
       itemsAsList(query.data?.items, {
@@ -288,7 +277,6 @@ export function SquadsPage() {
           name: form.name,
           ageGroupId: form.ageGroupId || null,
           seasonId: form.seasonId || null,
-          sportId: form.sportId || null,
           status: form.status,
         }),
       }),
@@ -324,7 +312,7 @@ export function SquadsPage() {
           <Button
             onClick={() => {
               setEdit(null);
-              setForm({ name: '', ageGroupId: '', seasonId: '', sportId: '', status: 'active' });
+              setForm({ name: '', ageGroupId: '', seasonId: '', status: 'active' });
               setOpen(true);
             }}
           >
@@ -350,7 +338,6 @@ export function SquadsPage() {
               </Link>
             ),
           },
-          { id: 'sport', header: 'Sport', cell: (row) => (row.sportId ? sportLabel(row.sportId) : '—') },
           { id: 'status', header: 'Status', className: 'w-32 whitespace-nowrap', headerClassName: 'w-32', cell: (row) => <StatusBadge status={row.status} /> },
           {
             ...ACTION_COLUMN_BASE,
@@ -364,7 +351,6 @@ export function SquadsPage() {
                       name: row.name,
                       ageGroupId: row.ageGroupId ?? '',
                       seasonId: row.seasonId ?? '',
-                      sportId: row.sportId ?? '',
                       status: row.status,
                     });
                     setOpen(true);
@@ -404,19 +390,6 @@ export function SquadsPage() {
             <SelectInput id="season" value={form.seasonId} onChange={(e) => setForm({ ...form, seasonId: e.target.value })}>
               <option value="">None</option>
               {(seasons.data?.items ?? []).map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </SelectInput>
-          </FormField>
-          <FormField label="Sport" htmlFor="squad-sport">
-            <SelectInput id="squad-sport" value={form.sportId} onChange={(e) => setForm({ ...form, sportId: e.target.value })}>
-              <option value="">None</option>
-              {form.sportId && !activeSports.some((item) => item.id === form.sportId) ? (
-                <option value={form.sportId}>{sportLabel(form.sportId)}</option>
-              ) : null}
-              {activeSports.map((item) => (
                 <option key={item.id} value={item.id}>
                   {item.name}
                 </option>

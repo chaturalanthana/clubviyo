@@ -833,7 +833,7 @@ paths:
       tags: [Configuration]
       operationId: createSquad
       summary: Create a squad
-      description: Requires `squads.create`. `sportId` must be a sport in the caller's club.
+      description: Requires `squads.create`. The squad gets the club's sport. Any other `sportId` returns 400.
       requestBody:
         required: true
         content:
@@ -859,8 +859,8 @@ paths:
       operationId: updateSquad
       summary: Update a squad
       description: |
-        Requires `squads.edit`. Omitted fields keep their value. `sportId` null clears the sport.
-        A sport that is unknown or belongs to another club returns 400.
+        Requires `squads.edit`. Omitted fields keep their value. The squad always has the club's sport.
+        Any other `sportId` returns 400.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -888,78 +888,11 @@ paths:
     get:
       tags: [Configuration]
       operationId: listSports
-      summary: List sports
-      description: Requires `config.view` or `performance.view` or `performance.administer` or `squads.view`.
+      summary: The club's sport
+      description: Returns one item, the sport set as `sportMode` in club settings. Requires `config.view` or `performance.view` or `performance.administer` or `squads.view`.
       responses:
         '200':
           $ref: '#/components/responses/SportList'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-    post:
-      tags: [Configuration]
-      operationId: createSport
-      summary: Create a sport
-      description: Requires `config.create` or `performance.administer`.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateSportRequest'
-      responses:
-        '201':
-          description: Sport
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Sport'
-        '400':
-          $ref: '#/components/responses/ValidationFailed'
-        '401':
-          $ref: '#/components/responses/Unauthenticated'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-  /v1/sports/{id}:
-    patch:
-      tags: [Configuration]
-      operationId: updateSport
-      summary: Update a sport
-      description: Requires `config.edit` or `performance.administer`. `name` or `code` is required, otherwise the response is 400.
-      parameters:
-        - $ref: '#/components/parameters/UuidId'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateSportRequest'
-      responses:
-        '200':
-          description: Sport
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Sport'
-        '400':
-          $ref: '#/components/responses/ValidationFailed'
-        '404':
-          $ref: '#/components/responses/NotFound'
-    delete:
-      tags: [Configuration]
-      operationId: deleteSport
-      summary: Soft-delete a sport
-      description: Requires `config.delete` or `performance.administer`. Sets status to `inactive`.
-      parameters:
-        - $ref: '#/components/parameters/UuidId'
-      responses:
-        '200':
-          description: Sport
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Sport'
         '401':
           $ref: '#/components/responses/Unauthenticated'
         '403':
@@ -1016,7 +949,7 @@ paths:
       tags: [Configuration]
       operationId: updateMeasurementUnit
       summary: Update a measurement unit
-      description: Requires `config.edit` or `performance.administer`. `name` or `code` is required, otherwise the response is 400.
+      description: Requires `config.edit` or `performance.administer`. `name` or `code` is required, otherwise the response is 400. A default unit is read-only and returns 403.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -1041,13 +974,17 @@ paths:
     delete:
       tags: [Configuration]
       operationId: deleteMeasurementUnit
-      summary: Soft-delete a measurement unit
-      description: Requires `config.delete` or `performance.administer`. Soft-deletes.
+      summary: Delete a measurement unit
+      description: |
+        Requires `config.delete` or `performance.administer`. A default unit is read-only and returns 403.
+        A unit that any parameter version uses is made inactive instead of deleted.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       responses:
+        '204':
+          description: Deleted
         '200':
-          description: Unit
+          description: The unit is in use and was made inactive
           content:
             application/json:
               schema:
@@ -1469,7 +1406,7 @@ paths:
       tags: [Configuration]
       operationId: createPerformanceTarget
       summary: Create a performance target
-      description: A parameter or sport that is unknown or belongs to another club returns 400. A squad that is unknown or belongs to another club returns 404.
+      description: The target gets the club's sport. A parameter that is unknown or belongs to another club returns 400, and so does any other `sportId`. A squad that is unknown or belongs to another club returns 404.
       requestBody:
         required: true
         content:
@@ -1496,7 +1433,7 @@ paths:
       tags: [Configuration]
       operationId: updatePerformanceTarget
       summary: Update a performance target
-      description: Omitted fields keep their value. `sportId` null clears the sport. A parameter or sport that is unknown or belongs to another club returns 400. A squad that is unknown or belongs to another club returns 404.
+      description: Omitted fields keep their value. A parameter that is unknown or belongs to another club returns 400, and so does a `sportId` other than the club's sport. A squad that is unknown or belongs to another club returns 404.
       parameters:
         - $ref: '#/components/parameters/UuidId'
       requestBody:
@@ -1668,6 +1605,7 @@ paths:
         `offlineNormalHours` and `offlineMedicalHours` are integers from 1 to 720.
         Medical hours cannot be longer than normal hours.
         `timeZone` is not accepted.
+        Changing `sportMode` moves all squads to that sport and hides the previous sport's parameters, templates and targets.
       requestBody:
         required: true
         content:
@@ -3097,33 +3035,13 @@ components:
     Sport:
       type: object
       additionalProperties: true
-    CreateSportRequest:
-      type: object
-      additionalProperties: false
-      required: [name]
-      properties:
-        code:
-          type: string
-        name:
-          type: string
-        status:
-          $ref: '#/components/schemas/RecordStatus'
-    UpdateSportRequest:
-      type: object
-      additionalProperties: false
-      anyOf:
-        - required: [name]
-        - required: [code]
-      properties:
-        code:
-          type: string
-        name:
-          type: string
-        status:
-          $ref: '#/components/schemas/RecordStatus'
     MeasurementUnit:
       type: object
       additionalProperties: true
+      properties:
+        isDefault:
+          type: boolean
+          description: True for the units every club has. They are read-only.
     CreateMeasurementUnitRequest:
       type: object
       additionalProperties: false
@@ -3247,6 +3165,27 @@ components:
           type: string
           format: uuid
           nullable: true
+          description: An existing option set. Ignored when `options` is sent.
+        options:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: |
+            The choices of an `option` or `rating` parameter, in display order. These types need `options` or `optionSetId`.
+            They are stored as a new option set for this version, so earlier versions keep theirs.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label]
+            properties:
+              code:
+                type: string
+                description: Send the code of an existing option to keep it. New options get one from their label.
+              label:
+                type: string
+              score:
+                type: number
+                description: Used when `scoringMethod` is `option_map`.
         minValue:
           type: number
           nullable: true

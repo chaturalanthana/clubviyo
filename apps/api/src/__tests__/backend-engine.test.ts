@@ -195,19 +195,16 @@ describe('backend engine', () => {
   });
 
   it('keeps old template versions and scores on the server, including match reversals', async () => {
-    const unit = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/measurement-units', {
-      name: 'Second',
-      symbol: 's',
-      code: 's',
-    });
-    expect(unit.status).toBe(201);
+    const units = await api(clubA.adminToken, clubA.tenantId, 'GET', '/v1/measurement-units');
+    const secondUnit = (units.json?.items as Array<{ id: string; code: string }>).find((row) => row.code === 's');
+    expect(secondUnit).toBeTruthy();
 
     const parameter = await api(clubA.adminToken, clubA.tenantId, 'POST', '/v1/parameters', {
       name: '10 m sprint',
       code: 'sprint_10m',
       definition: {
         valueType: 'number',
-        unitId: unit.json?.id,
+        unitId: secondUnit?.id,
         minValue: 1.4,
         maxValue: 3,
         scoringMethod: 'linear',

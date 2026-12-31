@@ -41,7 +41,7 @@ export async function listUsers(ctx: TenantContext, raw: Record<string, unknown>
       .innerJoin(users, eq(users.id, memberships.userId))
       .innerJoin(roles, eq(roles.id, memberships.roleId))
       .where(eq(memberships.tenantId, ctx.tenantId))
-      .orderBy(desc(users.createdAt))
+      .orderBy(desc(users.createdAt), desc(users.id))
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
@@ -76,6 +76,7 @@ export async function listUsers(ctx: TenantContext, raw: Record<string, unknown>
       }),
       limit: query.limit,
       offset: query.offset,
+      total: await tx.$count(memberships, eq(memberships.tenantId, ctx.tenantId)),
       sort: query.sort,
       filters: query.filters,
       hasMore: sliced.hasMore,

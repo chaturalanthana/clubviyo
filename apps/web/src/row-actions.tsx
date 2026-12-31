@@ -75,6 +75,17 @@ export function DeleteActionButton({ onClick, label = 'Delete' }: { onClick: () 
   );
 }
 
+export function ActiveToggleButton({ active, onClick }: { active: boolean; onClick: () => void }) {
+  return (
+    <RowActionIcon label={active ? 'Make inactive' : 'Make active'} tone={active ? 'default' : 'success'} onClick={onClick}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden>
+        <path d="M12 3v9" />
+        <path d="M6.6 6.6a8 8 0 1 0 10.8 0" />
+      </svg>
+    </RowActionIcon>
+  );
+}
+
 export function ApproveActionButton({ onClick, label = 'Approve' }: { onClick: () => void; label?: string }) {
   return (
     <RowActionIcon label={label} tone="success" onClick={onClick}>

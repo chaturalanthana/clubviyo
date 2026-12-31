@@ -22,6 +22,7 @@ import {
   seasons,
 } from '../db/schema/master-data.js';
 import { members, subscriptionDues, subscriptionPayments, subscriptions } from '../db/schema/members.js';
+import { memberContactPreferences } from '../db/schema/notifications.js';
 import { expenses, income } from '../db/schema/finance.js';
 import {
   fixtures,
@@ -52,7 +53,7 @@ import {
 } from './access.js';
 import { memberships } from '../db/schema/rbac.js';
 import { editedBy, editorId, hasUnseenEdit, isSuperseded, lockTenantSync, queuedEdit } from './edit-conflicts.js';
-import { requireSport } from './performance-config.js';
+import { applyClubSport, resolveClubSportId } from './club-sport.js';
 import { assertStatusOption, attendanceRatePercent, loadAttendanceCounter } from './status-options.js';
 import { sendMemberWelcomeEmail } from './member-welcome-email.js';
 import { sendSubscriptionPaymentEmail } from './subscription-payment-email.js';
@@ -179,7 +180,7 @@ export async function listNamed(ctx: TenantContext, key: NamedRegistryKey, raw: 
       .select()
       .from(table)
       .where(and(...filters))
-      .orderBy(desc(table.createdAt))
+      .orderBy(desc(table.createdAt), desc(table.id))
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
@@ -187,7 +188,7 @@ export async function listNamed(ctx: TenantContext, key: NamedRegistryKey, raw: 
       items: sliced.items.map(namedRecord),
       limit: query.limit,
       offset: query.offset,
-      total: sliced.items.length + query.offset + (sliced.hasMore ? 1 : 0),
+      total: await tx.$count(table, and(...filters)),
       sort: query.sort,
       filters: query.filters,
       hasMore: sliced.hasMore,
@@ -283,6 +284,7 @@ export async function updateClubSettings(ctx: TenantContext, input: Record<strin
       .set({ ...input, updatedAt: new Date() } as typeof tenantSettings.$inferInsert)
       .where(eq(tenantSettings.tenantId, ctx.tenantId))
       .returning();
+    if (row!.sportMode !== current.sportMode) await applyClubSport(tx, ctx.tenantId);
     return row;
   });
 }
@@ -344,14 +346,15 @@ export async function savePlan(
   });
 }
 
-async function memberStatus(tx: DbTx, tenantId: string, memberId: string) {
+async function memberStatus(tx: DbTx, tenantId: string, member: { id: string; status: string }) {
   const [sub] = await tx
     .select()
     .from(subscriptions)
-    .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.memberId, memberId)))
+    .where(and(eq(subscriptions.tenantId, tenantId), eq(subscriptions.memberId, member.id)))
     .orderBy(desc(subscriptions.endDate))
     .limit(1);
-  if (!sub) return { status: 'lapsed' as const, subscription: null, plan: null, due: null };
+  const inactive = member.status === 'inactive';
+  if (!sub) return { status: inactive ? ('inactive' as const) : ('lapsed' as const), subscription: null, plan: null, due: null };
   const [plan] = await tx.select().from(membershipPlans).where(eq(membershipPlans.id, sub.planId)).limit(1);
   const [due] = await tx
     .select()
@@ -359,7 +362,7 @@ async function memberStatus(tx: DbTx, tenantId: string, memberId: string) {
     .where(and(eq(subscriptionDues.subscriptionId, sub.id), eq(subscriptionDues.status, 'unpaid')))
     .orderBy(desc(subscriptionDues.dueDate))
     .limit(1);
-  const status = resolveMemberStatus({
+  const status = inactive ? ('inactive' as const) : resolveMemberStatus({
     today: todayIso(),
     endDate: sub.endDate,
     graceDays: plan?.graceDays ?? 0,
@@ -372,24 +375,26 @@ async function memberStatus(tx: DbTx, tenantId: string, memberId: string) {
 export async function listMembers(ctx: TenantContext, raw: Record<string, unknown>) {
   const query = parseListQuery(raw, {
     allowedSortFields: ['createdAt', 'lastName'],
-    allowedFilterKeys: ['status'],
+    // `status` is the subscription status. `recordStatus` is whether the member is active or inactive.
+    allowedFilterKeys: ['status', 'recordStatus'],
     defaultSort: 'createdAt.desc',
     pagination: 'offset',
   });
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const filters = [eq(members.tenantId, ctx.tenantId)];
+    if (query.filters.recordStatus) filters.push(eq(members.status, query.filters.recordStatus));
     if (query.search) filters.push(ilike(members.searchText, `%${query.search.toLowerCase()}%`));
     const rows = await tx
       .select()
       .from(members)
       .where(and(...filters))
-      .orderBy(desc(members.createdAt))
+      .orderBy(desc(members.createdAt), desc(members.id))
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
     const items = [];
     for (const row of sliced.items) {
-      const computed = await memberStatus(tx, ctx.tenantId, row.id);
+      const computed = await memberStatus(tx, ctx.tenantId, row);
       if (query.filters.status && computed.status !== query.filters.status) continue;
       items.push({
         ...row,
@@ -403,6 +408,8 @@ export async function listMembers(ctx: TenantContext, raw: Record<string, unknow
       items,
       limit: query.limit,
       offset: query.offset,
+      // The subscription status is worked out after paging, so there is no total for that filter.
+      total: query.filters.status ? undefined : await tx.$count(members, and(...filters)),
       sort: query.sort,
       filters: query.filters,
       hasMore: sliced.hasMore,
@@ -423,7 +430,7 @@ export async function getMember(ctx: TenantContext, idOrCode: string) {
       )
       .limit(1);
     if (!row) throw Errors.notFound('Member not found.');
-    const computed = await memberStatus(tx, ctx.tenantId, row.id);
+    const computed = await memberStatus(tx, ctx.tenantId, row);
     const dues = await tx
       .select()
       .from(subscriptionDues)
@@ -522,6 +529,79 @@ export async function saveMember(ctx: TenantContext, input: Record<string, unkno
   return row;
 }
 
+export async function setMembersStatus(ctx: TenantContext, input: { memberIds: string[]; status: 'active' | 'inactive' }) {
+  const ids = [...new Set(input.memberIds)];
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const rows = await tx
+      .update(members)
+      .set({ status: input.status, updatedAt: new Date() })
+      .where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, ids)))
+      .returning();
+    if (rows.length !== ids.length) throw Errors.notFound('One or more members were not found.');
+    for (const row of rows) {
+      await writeAudit(tx, ctx, {
+        action: input.status === 'active' ? 'activate' : 'deactivate',
+        entityType: 'member',
+        entityId: row.id,
+        entityLabel: `${row.firstName} ${row.lastName} (${row.code})`,
+      });
+    }
+    return { updated: rows.length };
+  });
+}
+
+/** Members with payments or income are made inactive instead, so the accounts still say who paid. */
+export async function removeMembers(ctx: TenantContext, input: { memberIds: string[] }) {
+  const ids = [...new Set(input.memberIds)];
+  return withTenantTransaction(ctx.tenantId, async (tx) => {
+    const rows = await tx
+      .select()
+      .from(members)
+      .where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, ids)))
+      .orderBy(members.id)
+      // A payment being recorded at the same moment finishes first, and is then counted below.
+      .for('update');
+    if (rows.length !== ids.length) throw Errors.notFound('One or more members were not found.');
+    const paid = await tx
+      .select({ memberId: subscriptionPayments.memberId })
+      .from(subscriptionPayments)
+      .where(and(eq(subscriptionPayments.tenantId, ctx.tenantId), inArray(subscriptionPayments.memberId, ids)));
+    const received = await tx
+      .select({ memberId: income.memberId })
+      .from(income)
+      .where(and(eq(income.tenantId, ctx.tenantId), inArray(income.memberId, ids)));
+    const withRecords = new Set([...paid, ...received].map((row) => row.memberId));
+    const kept = ids.filter((id) => withRecords.has(id));
+    const deleted = ids.filter((id) => !withRecords.has(id));
+    if (kept.length) {
+      await tx
+        .update(members)
+        .set({ status: 'inactive', updatedAt: new Date() })
+        .where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, kept)));
+    }
+    if (deleted.length) {
+      for (const table of [subscriptionDues, subscriptions, memberContactPreferences]) {
+        await tx.delete(table).where(and(eq(table.tenantId, ctx.tenantId), inArray(table.memberId, deleted)));
+      }
+      await tx.delete(members).where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, deleted)));
+    }
+    for (const row of rows) {
+      await writeAudit(tx, ctx, {
+        action: withRecords.has(row.id) ? 'deactivate' : 'delete',
+        entityType: 'member',
+        entityId: row.id,
+        entityLabel: `${row.firstName} ${row.lastName} (${row.code})`,
+      });
+    }
+    return { deleted, madeInactive: kept };
+  });
+}
+
+function requireActiveMember(member: { firstName: string; lastName: string; status: string }) {
+  if (member.status !== 'inactive') return;
+  throw Errors.invalidState(`${`${member.firstName} ${member.lastName}`.trim()} is inactive. Make them active first.`);
+}
+
 function subscriptionEndDate(field: string, startDate: string, cycle: string) {
   const endDate = addBillingCycle(startDate.slice(0, 10), cycle as 'monthly' | 'quarterly' | 'annual');
   if (!calendarDateSchema.safeParse(endDate).success) {
@@ -539,11 +619,12 @@ export async function assignSubscription(ctx: TenantContext, memberId: string, p
       .limit(1);
     if (!plan) throw Errors.notFound('Plan not found.');
     const [member] = await tx
-      .select({ id: members.id })
+      .select({ firstName: members.firstName, lastName: members.lastName, status: members.status })
       .from(members)
       .where(and(eq(members.id, memberId), eq(members.tenantId, ctx.tenantId)))
       .limit(1);
     if (!member) throw Errors.notFound('Member not found.');
+    requireActiveMember(member);
     const endDate = subscriptionEndDate('startDate', startDate, plan.billingCycle);
     const subscriptionId = newId();
     await tx.insert(subscriptions).values({
@@ -618,6 +699,7 @@ export async function renewMemberSubscriptions(
       .from(members)
       .where(and(eq(members.tenantId, ctx.tenantId), inArray(members.id, uniqueIds)));
     if (memberRows.length !== uniqueIds.length) throw Errors.notFound('One or more members were not found.');
+    memberRows.forEach(requireActiveMember);
     const endDate = subscriptionEndDate('paidOn', input.paidOn, plan.billingCycle);
     const categoryId = await ensureIncomeCategory(tx, ctx.tenantId);
     const [settings] = await tx
@@ -933,6 +1015,7 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
           items: [],
           limit: query.limit,
           offset: query.offset,
+          total: 0,
           sort: query.sort,
           filters: query.filters,
           hasMore: false,
@@ -945,7 +1028,7 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
       .select()
       .from(players)
       .where(and(...filters))
-      .orderBy(desc(players.createdAt))
+      .orderBy(desc(players.createdAt), desc(players.id))
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
@@ -960,6 +1043,7 @@ export async function listPlayers(ctx: TenantContext, raw: Record<string, unknow
       }),
       limit: query.limit,
       offset: query.offset,
+      total: await tx.$count(players, and(...filters)),
       sort: query.sort,
       filters: query.filters,
       hasMore: sliced.hasMore,
@@ -1204,7 +1288,7 @@ export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: str
         .where(and(eq(squads.id, id), eq(squads.tenantId, ctx.tenantId)))
         .limit(1);
       if (!existing) throw Errors.notFound();
-      if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
+      const sportId = await resolveClubSportId(tx, ctx.tenantId, input.sportId);
       await requireClubReferences(tx, ctx, { ageGroupId: input.ageGroupId, seasonId: input.seasonId });
       const [row] = await tx
         .update(squads)
@@ -1212,7 +1296,7 @@ export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: str
           name: input.name ?? existing.name,
           ageGroupId: input.ageGroupId === undefined ? existing.ageGroupId : input.ageGroupId,
           seasonId: input.seasonId === undefined ? existing.seasonId : input.seasonId,
-          sportId: input.sportId === undefined ? existing.sportId : input.sportId,
+          sportId,
           status: input.status ?? existing.status,
           updatedAt: new Date(),
         })
@@ -1222,7 +1306,7 @@ export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: str
       return row;
     }
     if (ctx.squadScope === 'assigned') throw Errors.forbidden('Assigned squad scope cannot create squads.');
-    await requireSport(tx, ctx.tenantId, input.sportId);
+    const sportId = await resolveClubSportId(tx, ctx.tenantId, input.sportId);
     await requireClubReferences(tx, ctx, { ageGroupId: input.ageGroupId, seasonId: input.seasonId });
     const code = await nextCode(tx, ctx.tenantId, 'squads', 'SQD');
     const [row] = await tx
@@ -1234,7 +1318,7 @@ export async function saveSquad(ctx: TenantContext, input: UpdateSquad, id?: str
         name: input.name ?? '',
         ageGroupId: input.ageGroupId ?? null,
         seasonId: input.seasonId ?? null,
-        sportId: input.sportId ?? null,
+        sportId,
         status: input.status ?? 'active',
       })
       .returning();
@@ -1772,7 +1856,7 @@ export async function listIncome(ctx: TenantContext, raw: Record<string, unknown
       .select()
       .from(income)
       .where(and(...filters))
-      .orderBy(desc(income.receivedOn))
+      .orderBy(desc(income.receivedOn), desc(income.id))
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
@@ -1780,6 +1864,7 @@ export async function listIncome(ctx: TenantContext, raw: Record<string, unknown
       items: sliced.items,
       limit: query.limit,
       offset: query.offset,
+      total: await tx.$count(income, and(...filters)),
       sort: query.sort,
       filters: query.filters,
       hasMore: sliced.hasMore,
@@ -1857,7 +1942,7 @@ export async function listExpenses(ctx: TenantContext, raw: Record<string, unkno
       .select()
       .from(expenses)
       .where(and(...filters))
-      .orderBy(desc(expenses.createdAt))
+      .orderBy(desc(expenses.createdAt), desc(expenses.id))
       .limit(query.limit + 1)
       .offset(query.offset);
     const sliced = pageSlice(rows, query.limit);
@@ -1865,6 +1950,7 @@ export async function listExpenses(ctx: TenantContext, raw: Record<string, unkno
       items: sliced.items,
       limit: query.limit,
       offset: query.offset,
+      total: await tx.$count(expenses, and(...filters)),
       sort: query.sort,
       filters: query.filters,
       hasMore: sliced.hasMore,
@@ -1915,7 +2001,7 @@ export async function dashboard(ctx: TenantContext) {
     let activeMembers = 0;
     let overdueDues = 0;
     for (const member of memberRows) {
-      const computed = await memberStatus(tx, ctx.tenantId, member.id);
+      const computed = await memberStatus(tx, ctx.tenantId, member);
       if (computed.status === 'active') activeMembers += 1;
       if (computed.status === 'overdue') overdueDues += 1;
     }
@@ -2154,7 +2240,7 @@ export async function reports(ctx: TenantContext, kind: string): Promise<ReportR
       const rows: ReportRow[] = [];
       const counts: Record<string, number> = {};
       for (const member of memberRows) {
-        const computed = await memberStatus(tx, tenantId, member.id);
+        const computed = await memberStatus(tx, tenantId, member);
         counts[computed.status] = (counts[computed.status] ?? 0) + 1;
         rows.push({
           code: member.code,

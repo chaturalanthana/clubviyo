@@ -26,9 +26,9 @@ Hardening results below come from the hardening report for PR 14. Nothing in tha
 
 Live check: player detail included both `photoData` and `documents`.
 
-### A sport, unit or option set update needs a name or code
+### A unit or option set update needs a name or code
 
-`PATCH` on a sport, measurement unit or option set with neither `name` nor `code` returns `400`, for example a body with only `status`. The ERP always sends the name.
+`PATCH` on a measurement unit or option set with neither `name` nor `code` returns `400`, for example a body with only `status`. The ERP always sends the name.
 
 ### Deleting a user can keep the account
 
@@ -44,9 +44,13 @@ References are checked before saving. If the referenced record is deleted betwee
 
 Parameter pull rows include version, value type, unit, option set and min/max, and omit `scoringMethod` and `scoringConfig` (`apps/api/src/services/sync.ts` lines 144–160). Offline scoring cannot be reconstructed from the config pull alone.
 
-### Match Day needs a template that fits the squad's sport
+### Match Day needs an active match template
 
-The squad form sets the sport. For a squad with a sport, Match Day uses an active match template for that sport, or one with no sport. If neither exists it shows "No active match template for (sport)" and recording is blocked until one is added and synced. A squad with no sport, including the seeded Senior XV, still uses the first active match template, which can belong to any sport.
+Match Day uses an active match template for the club's sport. If there is none it shows "No active match template for (sport)" and recording is blocked until one is added and synced. This happens after changing the club's sport, until match templates are created for the new one.
+
+### Codes of a previous sport stay reserved
+
+Changing the club's sport hides the previous sport's parameters and templates but keeps them. A new parameter or template cannot reuse one of their codes, and the error does not say that a hidden record has it.
 
 ### Older blank match events are kept
 
@@ -127,7 +131,7 @@ The API tests are in `apps/api/src/__tests__`. The others are JVM tests under `a
 ## Setup limitations
 
 - Seed does not create a training session, fixture, match squad or recorders. This docs pass created a fixture through the API while checking the live contract.
-- `provisionTenant` seeds the default status option sets. The rugby performance examples are inserted only by `pnpm db:seed`.
+- `provisionTenant` seeds the default status option sets and the default units. The rugby performance examples are inserted only by `pnpm db:seed`.
 - The default release API URL is `https://api.clubviyo.local/` until `PLAYER360_API_BASE_URL` is set to a real HTTPS host.
 - No emulator was started in this docs pass, so on-device login was not run.
 - The first `./gradlew :app:assembleDebug test lint` on this machine failed in lint with an internal lint crash. A later `./gradlew lint` succeeded with 0 errors.

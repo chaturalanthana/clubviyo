@@ -64,6 +64,20 @@
       "when": 1799300000000,
       "tag": "0008_edit_conflicts",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1799400000000,
+      "tag": "0009_one_club_sport",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1799500000000,
+      "tag": "0010_default_units",
+      "breakpoints": true
     }
   ]
 }

@@ -166,7 +166,8 @@ async function seedClub(slug: string): Promise<Club> {
   seeded.competitionId = await create(seeded, '/v1/competitions', { name: 'League' });
   seeded.opponentId = await create(seeded, '/v1/opposition-teams', { name: 'Rivals' });
   seeded.injuryTypeId = await create(seeded, '/v1/injury-types', { name: 'Sprain test' });
-  seeded.sportId = await create(seeded, '/v1/sports', { name: 'Cricket', code: 'cricket_test' });
+  const sports = await send('GET', '/v1/sports', undefined, { club: seeded });
+  seeded.sportId = (sports.json?.items as Array<{ id: string }>)[0]!.id;
   seeded.unitId = await create(seeded, '/v1/measurement-units', { name: 'Runs', code: 'runs_test', symbol: 'r' });
   seeded.optionSetId = await create(seeded, '/v1/option-sets', { name: 'Shots', code: 'shots_test' });
   seeded.optionItemId = await create(seeded, `/v1/option-sets/${seeded.optionSetId}/items`, { code: 'drive', label: 'Drive' });

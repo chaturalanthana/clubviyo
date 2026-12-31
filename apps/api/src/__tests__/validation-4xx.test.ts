@@ -23,9 +23,8 @@ describe('player 360 invalid requests', () => {
     expect((await send('GET', `/v1/coaching/dashboard?squadId=${club.squadId}`)).status).toBe(200);
   });
 
-  it('requires a name or code when updating a sport, unit or option set', async () => {
+  it('requires a name or code when updating a unit or option set', async () => {
     const paths = [
-      `/v1/sports/${club.sportId}`,
       `/v1/measurement-units/${club.unitId}`,
       `/v1/option-sets/${club.optionSetId}`,
     ];
@@ -64,7 +63,7 @@ describe('player 360 invalid requests', () => {
     const kept = await send('PATCH', target, { targetValue: 12 });
     expect(kept.json?.sportId).toBe(club.sportId);
     const cleared = await send('PATCH', target, { sportId: null });
-    expect(cleared.json?.sportId).toBeNull();
+    expect(cleared.json?.sportId).toBe(club.sportId);
   });
 
   it('rejects other invalid performance target values', async () => {
@@ -107,7 +106,7 @@ describe('player 360 invalid requests', () => {
         400,
       ],
       ['template update repeats a parameter', 'PATCH', `/v1/templates/${club.templateId}`, { definition }, 400],
-      ['unsupported character', 'POST', '/v1/sports', { name: 'Bad\u0000name', code: 'bad_name' }, 400],
+      ['unsupported character', 'POST', '/v1/option-sets', { name: 'Bad\u0000name', code: 'bad_name' }, 400],
       ['season dates', 'POST', '/v1/seasons', { name: 'S', startDate: 'not-a-date', endDate: '2026-12-31' }, 400, 'startDate'],
       ['season update date', 'PATCH', `/v1/seasons/${club.seasonId}`, { startDate: '2026-02-30' }, 400, 'startDate'],
       ['season update id', 'PATCH', `/v1/seasons/${club.seasonId}`, { id: 'not-a-uuid' }, 400],
@@ -360,11 +359,11 @@ describe('player 360 invalid requests', () => {
   });
 
   it('returns 4xx for unreadable requests', async () => {
-    const malformed = await send('POST', '/v1/sports', undefined, { raw: '{"name":' });
+    const malformed = await send('POST', '/v1/option-sets', undefined, { raw: '{"name":' });
     expect(malformed.status).toBe(400);
     expect(malformed.json).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Request body is not valid JSON.' });
 
-    const missing = await send('POST', '/v1/sports');
+    const missing = await send('POST', '/v1/option-sets');
     expect(missing.status).toBe(400);
     expect(missing.json?.message).toBe('Request body is required.');
 

@@ -118,6 +118,9 @@ export function ClubSettingsPage() {
       setForm({});
       feedback.success('Club profile saved.');
       void queryClient.invalidateQueries({ queryKey: ['club-settings'] });
+      for (const key of ['squads', 'parameters', 'templates', 'performance-targets']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
     onError: (err: Error) => {
       feedback.error(err.message || 'Could not save club settings.');
@@ -313,6 +316,10 @@ export function ClubSettingsPage() {
         <div className="space-y-5 lg:col-span-8">
           <section className="rounded-xl border border-[var(--color-line)] bg-white p-5">
             <h2 className="text-sm font-semibold text-[var(--color-ink)]">Sport mode</h2>
+            <p className="mt-1 text-xs text-[var(--color-muted)]">
+              The only sport this club uses. If you change it, all squads move to the new sport. Parameters, templates and
+              targets of the previous sport are hidden, and return if you switch back.
+            </p>
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
               {SPORT_OPTIONS.map((sport) => {
                 const selected = sport.key === sportMode;
