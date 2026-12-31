@@ -31,7 +31,7 @@ class RealApiAssessmentIntegrationTest {
     }
 
     @Test
-    fun rugbyCricketAndPinnedTemplateVersionSubmitAgainstSeededApi() = runBlocking {
+    fun seededCustomAndPinnedTemplateVersionsSubmitAgainstSeededApi() = runBlocking {
         val admin = login("clubadmin@cluberp.local", "ClubERP!club1")
         val context = get(admin, "/v1/me/context")
         val zone = context["club"]!!.jsonObject["timezone"]!!.jsonPrimitive.content
@@ -87,33 +87,31 @@ class RealApiAssessmentIntegrationTest {
         assertEquals("applied", rugbyReplay["originalStatus"]!!.jsonPrimitive.content)
 
         val suffix = UUID.randomUUID().toString().take(8)
-        val cricket = post(admin, "/v1/sports", """{"name":"Cricket $suffix","code":"cricket_$suffix"}""")
-        val cricketId = cricket["id"]!!.jsonPrimitive.content
         val runs = post(
             admin,
             "/v1/parameters",
-            """{"name":"Runs","code":"runs_$suffix","sportId":"$cricketId","definition":{"valueType":"integer","minValue":0,"maxValue":50,"scoringMethod":"none"}}""",
+            """{"name":"Runs","code":"runs_$suffix","definition":{"valueType":"integer","minValue":0,"maxValue":50,"scoringMethod":"none"}}""",
         )
         val strike = post(
             admin,
             "/v1/parameters",
-            """{"name":"On strike","code":"on_strike_$suffix","sportId":"$cricketId","definition":{"valueType":"boolean","scoringMethod":"none"}}""",
+            """{"name":"On strike","code":"on_strike_$suffix","definition":{"valueType":"boolean","scoringMethod":"none"}}""",
         )
-        val cricketTemplate = post(
+        val netsTemplate = post(
             admin,
             "/v1/templates",
-            """{"name":"Nets","code":"nets_$suffix","kind":"assessment","sportId":"$cricketId","definition":{"parameters":[{"parameterId":"${runs["id"]!!.jsonPrimitive.content}","required":true},{"parameterId":"${strike["id"]!!.jsonPrimitive.content}","required":true}]}}""",
+            """{"name":"Nets","code":"nets_$suffix","kind":"assessment","definition":{"parameters":[{"parameterId":"${runs["id"]!!.jsonPrimitive.content}","required":true},{"parameterId":"${strike["id"]!!.jsonPrimitive.content}","required":true}]}}""",
         )
-        val cricketConfig = json.decodeFromString(SyncConfigResponse.serializer(), get(admin, "/v1/sync/config").toString())
-        val cricketRow = cricketConfig.templates.upserts.first { it.id == cricketTemplate["id"]!!.jsonPrimitive.content }
-        val runsVersion = cricketRow.definition.parameters.first { it.parameterId == runs["id"]!!.jsonPrimitive.content }.parameterVersionId
-        val strikeVersion = cricketRow.definition.parameters.first { it.parameterId == strike["id"]!!.jsonPrimitive.content }.parameterVersionId
-        val cricketApplied = submit(
+        val netsConfig = json.decodeFromString(SyncConfigResponse.serializer(), get(admin, "/v1/sync/config").toString())
+        val netsRow = netsConfig.templates.upserts.first { it.id == netsTemplate["id"]!!.jsonPrimitive.content }
+        val runsVersion = netsRow.definition.parameters.first { it.parameterId == runs["id"]!!.jsonPrimitive.content }.parameterVersionId
+        val strikeVersion = netsRow.definition.parameters.first { it.parameterId == strike["id"]!!.jsonPrimitive.content }.parameterVersionId
+        val netsApplied = submit(
             admin,
             squadId,
             UUID.randomUUID().toString(),
             UUID.randomUUID().toString(),
-            cricketRow.versionId,
+            netsRow.versionId,
             playerId,
             """
             [
@@ -122,7 +120,7 @@ class RealApiAssessmentIntegrationTest {
             ]
             """.trimIndent(),
         )
-        assertEquals("applied", cricketApplied["status"]!!.jsonPrimitive.content)
+        assertEquals("applied", netsApplied["status"]!!.jsonPrimitive.content)
 
         val revised = patch(
             admin,

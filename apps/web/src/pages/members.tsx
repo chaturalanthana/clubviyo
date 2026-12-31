@@ -4,9 +4,17 @@ import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconCamera } from '@tabler/icons-react';
 import type { ListResponse } from '@cluberp/shared';
-import { Button, DataTable, FilterBar, FormField, Modal, PageHeader, StatusBadge, TextInput, feedback } from '@cluberp/ui';
+import { Button, ConfirmDialog, DataTable, FilterBar, FormField, Modal, PageHeader, SelectInput, StatusBadge, TextInput, feedback } from '@cluberp/ui';
 import { api, ApiClientError, apiDownload } from '../api.js';
-import { ACTION_COLUMN_BASE, EditActionButton, RowActionIcon, RowActions } from '../row-actions.js';
+import { useAuth } from '../auth.js';
+import {
+  ACTION_COLUMN_BASE,
+  ActiveToggleButton,
+  DeleteActionButton,
+  EditActionButton,
+  RowActionIcon,
+  RowActions,
+} from '../row-actions.js';
 import { MembershipRenewModal, type RenewableMember } from '../components/membership-renew-modal.js';
 import { useListPaging } from '../use-list-paging.js';
 
@@ -22,10 +30,18 @@ type Member = {
   company?: string | null;
   batchYear?: number | null;
   photoData?: string | null;
+  status: string;
   subscriptionStatus: string;
   planName?: string | null;
   endDate?: string | null;
 };
+
+type SelectedMember = RenewableMember & { status: string };
+
+const toSelected = ({ id, code, firstName, lastName, status }: Member): SelectedMember => ({ id, code, firstName, lastName, status });
+const isInactive = (member: { status: string }) => member.status === 'inactive';
+const describeMembers = (list: RenewableMember[]) =>
+  list.length === 1 ? `${list[0]!.firstName} ${list[0]!.lastName}`.trim() : `${list.length} members`;
 
 type MemberForm = {
   firstName: string;
@@ -99,26 +115,34 @@ function SelectAllCheckbox({
 }
 
 export function MembersPage() {
+  const auth = useAuth();
+  const canEdit = auth.can('members.edit');
+  const canDelete = auth.can('members.delete');
   const [search, setSearch] = useState('');
+  const [show, setShow] = useState('');
+  const [confirm, setConfirm] = useState<{ action: 'inactive' | 'remove'; members: SelectedMember[] } | null>(null);
   const [open, setOpen] = useState(false);
   const [edit, setEdit] = useState<Member | null>(null);
   const [form, setForm] = useState<MemberForm>(EMPTY_MEMBER_FORM);
-  const [selectedMembers, setSelectedMembers] = useState<RenewableMember[]>([]);
+  const [selectedMembers, setSelectedMembers] = useState<SelectedMember[]>([]);
   const [renewMembers, setRenewMembers] = useState<RenewableMember[]>([]);
   const selectedIds = selectedMembers.map((member) => member.id);
   const toggleMemberSelection = (row: Member) => {
     setSelectedMembers((current) =>
       current.some((member) => member.id === row.id)
         ? current.filter((member) => member.id !== row.id)
-        : [...current, { id: row.id, code: row.code, firstName: row.firstName, lastName: row.lastName }],
+        : [...current, toSelected(row)],
     );
   };
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const { offset, setOffset, limit, setLimit } = useListPaging();
   const queryClient = useQueryClient();
   const query = useQuery({
-    queryKey: ['members', search, offset, limit],
-    queryFn: () => api<ListResponse<Member>>(`/v1/members?limit=${limit}&offset=${offset}&search=${encodeURIComponent(search)}`),
+    queryKey: ['members', search, show, offset, limit],
+    queryFn: () =>
+      api<ListResponse<Member>>(
+        `/v1/members?limit=${limit}&offset=${offset}&search=${encodeURIComponent(search)}${show ? `&filter[recordStatus]=${show}` : ''}`,
+      ),
   });
   const pageRows = query.data?.items ?? [];
   const set = (key: keyof MemberForm, value: string) => setForm((prev) => ({ ...prev, [key]: value }));
@@ -149,6 +173,50 @@ export function MembersPage() {
     onError: (error) => {
       if (error instanceof ApiClientError) feedback.fromApi(error.body);
       else feedback.error('Could not save member.');
+    },
+  });
+  const afterChange = () => {
+    setConfirm(null);
+    setSelectedMembers([]);
+    void queryClient.invalidateQueries({ queryKey: ['members'] });
+    void queryClient.invalidateQueries({ queryKey: ['member'] });
+  };
+  const changeStatus = useMutation({
+    mutationFn: (input: { members: SelectedMember[]; status: 'active' | 'inactive' }) =>
+      api('/v1/members/status', {
+        method: 'POST',
+        body: JSON.stringify({ memberIds: input.members.map((member) => member.id), status: input.status }),
+      }),
+    onSuccess: (_result, input) => {
+      feedback.success(`${describeMembers(input.members)} made ${input.status}.`);
+      afterChange();
+    },
+    onError: (error) => {
+      if (error instanceof ApiClientError) feedback.fromApi(error.body);
+      else feedback.error('Could not change the status.');
+    },
+  });
+  const remove = useMutation({
+    mutationFn: (list: SelectedMember[]) =>
+      api<{ deleted: string[]; madeInactive: string[] }>('/v1/members/remove', {
+        method: 'POST',
+        body: JSON.stringify({ memberIds: list.map((member) => member.id) }),
+      }),
+    onSuccess: (result, list) => {
+      const named = (ids: string[]) => describeMembers(list.filter((member) => ids.includes(member.id)));
+      const removed = result.deleted.length ? `${named(result.deleted)} removed. ` : '';
+      if (result.madeInactive.length) {
+        const plural = result.madeInactive.length > 1;
+        feedback.warning(
+          `${removed}${named(result.madeInactive)} ${plural ? 'have' : 'has'} payment records, so ${plural ? 'they were' : 'the member was'} made inactive instead.`,
+        );
+      } else feedback.success(removed.trim());
+      setOffset(0);
+      afterChange();
+    },
+    onError: (error) => {
+      if (error instanceof ApiClientError) feedback.fromApi(error.body);
+      else feedback.error('Could not remove the selected members.');
     },
   });
   const onPhotoSelected = (event: ChangeEvent<HTMLInputElement>) => {
@@ -186,10 +254,33 @@ export function MembersPage() {
       <PageHeader title="Subscription members" />
       <FilterBar
         search={search}
-        onSearchChange={setSearch}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setOffset(0);
+        }}
         placeholder="Search members"
         onSubmit={() => setOffset(0)}
-        onReset={() => setSearch('')}
+        onReset={() => {
+          setSearch('');
+          setShow('');
+          setOffset(0);
+        }}
+        quick={
+          <div className="w-48">
+            <SelectInput
+              aria-label="Show members"
+              value={show}
+              onChange={(event) => {
+                setShow(event.target.value);
+                setOffset(0);
+              }}
+            >
+              <option value="">All members</option>
+              <option value="active">Current members</option>
+              <option value="inactive">Inactive members</option>
+            </SelectInput>
+          </div>
+        }
         actions={
           <>
             <Button variant="secondary" onClick={() => void apiDownload('/v1/members/export')}>Export CSV</Button>
@@ -200,7 +291,14 @@ export function MembersPage() {
             <Button
               variant="secondary"
               disabled={selectedIds.length === 0}
-              onClick={() => setRenewMembers(selectedMembers)}
+              onClick={() => {
+                const inactive = selectedMembers.filter(isInactive);
+                if (inactive.length) {
+                  feedback.error(`${describeMembers(inactive)} ${inactive.length > 1 ? 'are' : 'is'} inactive. Make them active first.`);
+                  return;
+                }
+                setRenewMembers(selectedMembers);
+              }}
             >
               Record payment{selectedIds.length ? ` (${selectedIds.length})` : ''}
             </Button>
@@ -216,6 +314,36 @@ export function MembersPage() {
           </>
         }
       />
+      {selectedMembers.length > 0 && (canEdit || canDelete) ? (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-[var(--color-line)] bg-white px-4 py-2.5">
+          <span className="mr-auto text-sm font-semibold text-[var(--color-ink)]">{selectedMembers.length} selected</span>
+          {canEdit && !selectedMembers.every(isInactive) ? (
+            <Button
+              variant="secondary"
+              onClick={() => setConfirm({ action: 'inactive', members: selectedMembers.filter((member) => !isInactive(member)) })}
+            >
+              Make inactive
+            </Button>
+          ) : null}
+          {canEdit && selectedMembers.some(isInactive) ? (
+            <Button
+              variant="secondary"
+              loading={changeStatus.isPending}
+              onClick={() => changeStatus.mutate({ members: selectedMembers.filter(isInactive), status: 'active' })}
+            >
+              Make active
+            </Button>
+          ) : null}
+          {canDelete ? (
+            <Button variant="danger" onClick={() => setConfirm({ action: 'remove', members: selectedMembers })}>
+              Remove
+            </Button>
+          ) : null}
+          <Button variant="ghost" onClick={() => setSelectedMembers([])}>
+            Clear
+          </Button>
+        </div>
+      ) : null}
       <DataTable
         data={query.data}
         loading={query.isLoading}
@@ -244,7 +372,7 @@ export function MembersPage() {
                     const next = [...current];
                     for (const row of pageRows) {
                       if (!next.some((member) => member.id === row.id)) {
-                        next.push({ id: row.id, code: row.code, firstName: row.firstName, lastName: row.lastName });
+                        next.push(toSelected(row));
                       }
                     }
                     return next;
@@ -271,13 +399,15 @@ export function MembersPage() {
             ...ACTION_COLUMN_BASE,
             cell: (row) => (
               <RowActions>
-                <RowActionIcon label="Record payment" tone="success" onClick={() => setRenewMembers([row])}>
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden>
-                    <rect x="3" y="6" width="18" height="12" rx="2" />
-                    <path d="M3 10h18" />
-                    <path d="M7 15h4" />
-                  </svg>
-                </RowActionIcon>
+                {isInactive(row) ? null : (
+                  <RowActionIcon label="Record payment" tone="success" onClick={() => setRenewMembers([row])}>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="h-4 w-4" aria-hidden>
+                      <rect x="3" y="6" width="18" height="12" rx="2" />
+                      <path d="M3 10h18" />
+                      <path d="M7 15h4" />
+                    </svg>
+                  </RowActionIcon>
+                )}
                 <EditActionButton
                   onClick={() => {
                     setEdit(row);
@@ -285,10 +415,40 @@ export function MembersPage() {
                     setOpen(true);
                   }}
                 />
+                {canEdit ? (
+                  <ActiveToggleButton
+                    active={!isInactive(row)}
+                    onClick={() => {
+                      if (isInactive(row)) changeStatus.mutate({ members: [toSelected(row)], status: 'active' });
+                      else setConfirm({ action: 'inactive', members: [toSelected(row)] });
+                    }}
+                  />
+                ) : null}
+                {canDelete ? (
+                  <DeleteActionButton label="Remove" onClick={() => setConfirm({ action: 'remove', members: [toSelected(row)] })} />
+                ) : null}
               </RowActions>
             ),
           },
         ]}
+      />
+      <ConfirmDialog
+        open={confirm !== null}
+        danger={confirm?.action === 'remove'}
+        title={confirm ? (confirm.action === 'remove' ? `Remove ${describeMembers(confirm.members)}?` : `Make ${describeMembers(confirm.members)} inactive?`) : ''}
+        description={
+          confirm?.action === 'remove'
+            ? 'This cannot be undone, and any unpaid dues are deleted too. Anyone with payment records is made inactive instead, so your accounts stay correct.'
+            : 'They stop getting reminders and club messages, and no longer count as active members. You can make them active again at any time.'
+        }
+        confirmLabel={confirm?.action === 'remove' ? 'Remove' : 'Make inactive'}
+        confirmLoading={remove.isPending || changeStatus.isPending}
+        onOpenChange={(next) => !next && setConfirm(null)}
+        onConfirm={() => {
+          if (!confirm) return;
+          if (confirm.action === 'remove') remove.mutate(confirm.members);
+          else changeStatus.mutate({ members: confirm.members, status: 'inactive' });
+        }}
       />
       <MembershipRenewModal
         open={renewMembers.length > 0}
@@ -479,7 +639,11 @@ export function MemberProfilePage() {
   return (
     <div className="space-y-4">
       <PageHeader title={`${member.firstName} ${member.lastName}`} />
-      <Button onClick={() => setRenewOpen(true)}>Record subscription payment</Button>
+      {isInactive(member) ? (
+        <StatusBadge status="inactive" />
+      ) : (
+        <Button onClick={() => setRenewOpen(true)}>Record subscription payment</Button>
+      )}
       {member.dues.map((due) => (
         <div key={due.id} className="flex items-center gap-3">
           <span>{due.dueDate} · {due.amount}</span>

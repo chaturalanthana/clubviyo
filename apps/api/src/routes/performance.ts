@@ -5,7 +5,6 @@ import {
   createOptionSetSchema,
   createParameterSchema,
   createPerformanceTargetSchema,
-  createSportSchema,
   createTemplateSchema,
   injuryUpdateSchema,
   reverseMatchEventSchema,
@@ -18,7 +17,6 @@ import {
   updateOptionSetSchema,
   updateParameterSchema,
   updatePerformanceTargetSchema,
-  updateSportSchema,
   updateTemplateSchema,
   upsertAvailabilitySchema,
 } from '@cluberp/shared';
@@ -93,27 +91,6 @@ export function registerPerformanceRoutes(tenant: Router) {
       next(error);
     }
   });
-  tenant.post('/sports', configWrite, validateBody(createSportSchema), async (req, res, next) => {
-    try {
-      res.status(201).json(await config.saveSport(req.tenant!, req.body));
-    } catch (error) {
-      next(error);
-    }
-  });
-  tenant.patch('/sports/:id', configEdit, validateParams(uuidIdParamSchema), validateBody(updateSportSchema), async (req, res, next) => {
-    try {
-      res.json(await config.saveSport(req.tenant!, req.body, routeParam(req.params.id)));
-    } catch (error) {
-      next(error);
-    }
-  });
-  tenant.delete('/sports/:id', configDelete, validateParams(uuidIdParamSchema), async (req, res, next) => {
-    try {
-      res.json(await config.deleteSport(req.tenant!, routeParam(req.params.id)));
-    } catch (error) {
-      next(error);
-    }
-  });
 
   tenant.get('/measurement-units', configRead, async (req, res, next) => {
     try {
@@ -144,7 +121,9 @@ export function registerPerformanceRoutes(tenant: Router) {
   );
   tenant.delete('/measurement-units/:id', configDelete, validateParams(uuidIdParamSchema), async (req, res, next) => {
     try {
-      res.json(await config.deleteMeasurementUnit(req.tenant!, routeParam(req.params.id)));
+      const kept = await config.deleteMeasurementUnit(req.tenant!, routeParam(req.params.id));
+      if (kept) res.json(kept);
+      else res.status(204).end();
     } catch (error) {
       next(error);
     }

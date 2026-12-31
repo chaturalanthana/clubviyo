@@ -42,7 +42,10 @@ export function UsersPage() {
       <PageHeader title="Users" />
       <FilterBar
         search={search}
-        onSearchChange={setSearch}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setOffset(0);
+        }}
         placeholder="Search users"
         onSubmit={() => setOffset(0)}
         onReset={() => setSearch('')}

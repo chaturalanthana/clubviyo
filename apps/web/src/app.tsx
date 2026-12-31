@@ -31,12 +31,9 @@ import { MemberProfilePage, MembersPage } from './pages/members.js';
 import { PlayerFormPage } from './pages/player-form.js';
 import {
   MeasurementUnitsPage,
-  OptionSetDetailPage,
-  OptionSetsPage,
   ParameterFormPage,
   ParametersPage,
   PerformanceTargetsPage,
-  SportsPage,
   TemplateBuilderPage,
   TemplatesPage,
 } from './pages/performance-config.js';
@@ -132,10 +129,7 @@ export function App() {
               <Route path="config/document-designer" element={<DocumentDesignerPage />} />
               <Route path="config/plans" element={<PlansPage />} />
               <Route path="config/seasons" element={<SeasonsPage />} />
-              <Route path="config/sports" element={<SportsPage />} />
               <Route path="config/measurement-units" element={<MeasurementUnitsPage />} />
-              <Route path="config/option-sets" element={<OptionSetsPage />} />
-              <Route path="config/option-sets/:id" element={<OptionSetDetailPage />} />
               <Route path="config/parameters" element={<ParametersPage />} />
               <Route path="config/parameters/:id" element={<ParameterFormPage />} />
               <Route path="config/templates" element={<TemplatesPage />} />

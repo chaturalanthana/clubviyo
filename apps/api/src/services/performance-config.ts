@@ -3,8 +3,9 @@ import type {
   CreateOptionSet,
   CreateParameter,
   CreatePerformanceTarget,
-  CreateSport,
   CreateTemplate,
+  ParameterOption,
+  ScoringConfig,
   UpdateParameter,
   UpdateTemplate,
 } from '@cluberp/shared';
@@ -18,7 +19,6 @@ import {
   parameterVersions,
   parameters,
   performanceTargets,
-  sports,
   templateVersions,
   templates,
   type TemplateDefinition,
@@ -31,10 +31,11 @@ import { users } from '../db/schema/users.js';
 import { withTenantTransaction } from '../db/tenant-tx.js';
 import type { DbTx } from '../db/types.js';
 import { Errors } from '../errors/app-error.js';
-import { isUniqueViolation } from '../errors/client-error.js';
+import { isForeignKeyViolation, isUniqueViolation } from '../errors/client-error.js';
 import { newId } from '../lib/ids.js';
 import { writeAudit } from './audit.js';
 import { assertSquadAccess } from './access.js';
+import { clubSport, inClubSport, resolveClubSportId } from './club-sport.js';
 
 function slugCode(name: string, fallback: string): string {
   const slug = name
@@ -58,70 +59,11 @@ function rethrowDuplicateCode(error: unknown, message: string): never {
   throw error;
 }
 
-export async function requireSport(tx: DbTx, tenantId: string, sportId: string | null | undefined) {
-  if (!sportId) return;
-  const [row] = await tx
-    .select({ id: sports.id })
-    .from(sports)
-    .where(and(eq(sports.id, sportId), eq(sports.tenantId, tenantId)))
-    .limit(1);
-  if (!row) throw Errors.validation('Sport not found.', { sportId: 'Unknown sport.' });
-}
-
+/** Always one item: the sport chosen in club settings. */
 export async function listSports(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const rows = await tx.select().from(sports).where(eq(sports.tenantId, ctx.tenantId)).orderBy(asc(sports.name));
-    return { items: rows.map((row) => ({ ...row, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) })) };
-  });
-}
-
-export async function saveSport(ctx: TenantContext, input: CreateSport, id?: string) {
-  try {
-    return await withTenantTransaction(ctx.tenantId, async (tx) => {
-    const code = input.code ?? slugCode(input.name, `sport_${Date.now()}`);
-    if (id) {
-      const [row] = await tx
-        .update(sports)
-        .set({
-          ...(input.name ? { name: input.name, searchText: input.name.toLowerCase() } : {}),
-          ...(input.code ? { code: input.code } : {}),
-          ...(input.status ? { status: input.status } : {}),
-          updatedAt: new Date(),
-        })
-        .where(and(eq(sports.id, id), eq(sports.tenantId, ctx.tenantId)))
-        .returning();
-      if (!row) throw Errors.notFound('Sport not found.');
-      await writeAudit(tx, ctx, { action: 'update', entityType: 'sports', entityId: row.id, entityLabel: row.name });
-      return row;
-    }
-    const [row] = await tx
-      .insert(sports)
-      .values({
-        id: newId(),
-        tenantId: ctx.tenantId,
-        code,
-        name: input.name,
-        status: input.status ?? 'active',
-        searchText: input.name.toLowerCase(),
-      })
-      .returning();
-    await writeAudit(tx, ctx, { action: 'create', entityType: 'sports', entityId: row!.id, entityLabel: input.name });
-    return row;
-    });
-  } catch (error) {
-    rethrowDuplicateCode(error, 'A sport with this code already exists.');
-  }
-}
-
-export async function deleteSport(ctx: TenantContext, id: string) {
-  return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const [row] = await tx
-      .update(sports)
-      .set({ status: 'inactive', updatedAt: new Date() })
-      .where(and(eq(sports.id, id), eq(sports.tenantId, ctx.tenantId)))
-      .returning();
-    if (!row) throw Errors.notFound('Sport not found.');
-    return row;
+    const row = await clubSport(tx, ctx.tenantId);
+    return { items: [{ ...row, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) }] };
   });
 }
 
@@ -136,11 +78,22 @@ export async function listMeasurementUnits(ctx: TenantContext) {
   });
 }
 
+async function requireClubUnit(tx: DbTx, tenantId: string, id: string) {
+  const [unit] = await tx
+    .select({ isDefault: measurementUnits.isDefault })
+    .from(measurementUnits)
+    .where(and(eq(measurementUnits.id, id), eq(measurementUnits.tenantId, tenantId)))
+    .limit(1);
+  if (!unit) throw Errors.notFound('Unit not found.');
+  if (unit.isDefault) throw Errors.forbidden('Default units cannot be changed. Add a new unit instead.');
+}
+
 export async function saveMeasurementUnit(ctx: TenantContext, input: CreateMeasurementUnit, id?: string) {
   try {
     return await withTenantTransaction(ctx.tenantId, async (tx) => {
     const code = input.code ?? slugCode(input.name, `unit_${Date.now()}`);
     if (id) {
+      await requireClubUnit(tx, ctx.tenantId, id);
       const [row] = await tx
         .update(measurementUnits)
         .set({
@@ -173,15 +126,25 @@ export async function saveMeasurementUnit(ctx: TenantContext, input: CreateMeasu
   }
 }
 
+/** Returns the unit, now inactive, when any parameter version uses it, and null when it was deleted. */
 export async function deleteMeasurementUnit(ctx: TenantContext, id: string) {
+  const ownUnit = and(eq(measurementUnits.id, id), eq(measurementUnits.tenantId, ctx.tenantId));
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const [row] = await tx
+    await requireClubUnit(tx, ctx.tenantId, id);
+    try {
+      // The nested transaction is a savepoint. Without it a refused delete aborts the whole transaction.
+      await tx.transaction((nested) => nested.delete(measurementUnits).where(ownUnit));
+      return null;
+    } catch (error) {
+      if (!isForeignKeyViolation(error)) throw error;
+    }
+    const [kept] = await tx
       .update(measurementUnits)
       .set({ status: 'inactive', updatedAt: new Date() })
-      .where(and(eq(measurementUnits.id, id), eq(measurementUnits.tenantId, ctx.tenantId)))
+      .where(ownUnit)
       .returning();
-    if (!row) throw Errors.notFound('Unit not found.');
-    return row;
+    if (!kept) throw Errors.notFound('Unit not found.');
+    return kept;
   });
 }
 
@@ -391,6 +354,36 @@ export async function saveOptionItem(
   }
 }
 
+/** Each version gets its own set, so later edits do not change what earlier results say. */
+async function insertParameterOptions(tx: DbTx, tenantId: string, parameterId: string, versionId: string, options: ParameterOption[]) {
+  const [parameter] = await tx
+    .select({ name: parameters.name })
+    .from(parameters)
+    .where(and(eq(parameters.id, parameterId), eq(parameters.tenantId, tenantId)))
+    .limit(1);
+  const optionSetId = newId();
+  await tx.insert(optionSets).values({ id: optionSetId, tenantId, code: `parameter_${versionId}`, name: parameter!.name });
+  const used = new Set(options.flatMap((option) => (option.code ? [option.code.toLowerCase()] : [])));
+  const items = options.map((option, index) => {
+    let code = option.code;
+    if (!code) {
+      const base = slugCode(option.label, `option_${index + 1}`).slice(0, 70);
+      code = base;
+      for (let n = 2; used.has(code); n += 1) code = `${base}_${n}`;
+      used.add(code);
+    }
+    return { id: newId(), tenantId, optionSetId, code, label: option.label, sortOrder: index };
+  });
+  await tx.insert(optionItems).values(items);
+  const optionScores = Object.fromEntries(
+    items.flatMap((item, index) => {
+      const score = options[index]!.score;
+      return score === undefined ? [] : [[item.code, score]];
+    }),
+  );
+  return { optionSetId, optionScores };
+}
+
 async function insertParameterVersion(
   tx: DbTx,
   tenantId: string,
@@ -414,7 +407,16 @@ async function insertParameterVersion(
       .limit(1);
     if (!set) throw Errors.validation('Option set not found.', { optionSetId: 'Unknown option set.' });
   }
+  const isChoice = definition.valueType === 'option' || definition.valueType === 'rating';
+  if (isChoice && !definition.options && !definition.optionSetId) {
+    throw Errors.validation('Add at least one option.', { options: 'Add at least one option.' });
+  }
+  if (!isChoice && definition.options) {
+    throw Errors.validation('Only option and rating parameters can have options.', { options: 'Not available for this value type.' });
+  }
   const versionId = newId();
+  const own = definition.options ? await insertParameterOptions(tx, tenantId, parameterId, versionId, definition.options) : null;
+  const scoringConfig = definition.scoringConfig ?? {};
   await tx.insert(parameterVersions).values({
     id: versionId,
     tenantId,
@@ -422,11 +424,11 @@ async function insertParameterVersion(
     version,
     valueType: definition.valueType,
     unitId: definition.unitId ?? null,
-    optionSetId: definition.optionSetId ?? null,
+    optionSetId: own?.optionSetId ?? definition.optionSetId ?? null,
     minValue: definition.minValue === null || definition.minValue === undefined ? null : String(definition.minValue),
     maxValue: definition.maxValue === null || definition.maxValue === undefined ? null : String(definition.maxValue),
     scoringMethod: definition.scoringMethod ?? 'none',
-    scoringConfig: definition.scoringConfig ?? {},
+    scoringConfig: own && definition.scoringMethod === 'option_map' ? { ...scoringConfig, optionScores: own.optionScores } : scoringConfig,
   });
   await tx
     .update(parameters)
@@ -448,6 +450,11 @@ async function loadParameter(tx: DbTx, tenantId: string, id: string) {
     .where(and(eq(parameterVersions.parameterId, id), eq(parameterVersions.tenantId, tenantId)))
     .orderBy(desc(parameterVersions.version));
   const current = versions.find((item) => item.id === row.currentVersionId) ?? versions[0] ?? null;
+  const set = current?.optionSetId ? await loadOptionSet(tx, tenantId, current.optionSetId) : null;
+  const scores = (current?.scoringConfig as ScoringConfig | undefined)?.optionScores;
+  const options = (set?.items ?? [])
+    .filter((item) => item.status === 'active')
+    .map((item) => ({ id: item.id, code: item.code, label: item.label, score: scores?.[item.code] ?? null }));
   return {
     ...row,
     versionId: current?.id ?? null,
@@ -455,14 +462,19 @@ async function loadParameter(tx: DbTx, tenantId: string, id: string) {
     valueType: current?.valueType ?? null,
     unitId: current?.unitId ?? null,
     optionSetId: current?.optionSetId ?? null,
-    currentVersion: current,
+    currentVersion: current ? { ...current, options } : null,
     versions,
   };
 }
 
 export async function listParameters(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const rows = await tx.select().from(parameters).where(eq(parameters.tenantId, ctx.tenantId)).orderBy(asc(parameters.name));
+    const sport = await clubSport(tx, ctx.tenantId);
+    const rows = await tx
+      .select()
+      .from(parameters)
+      .where(and(eq(parameters.tenantId, ctx.tenantId), inClubSport(parameters.sportId, sport.id)))
+      .orderBy(asc(parameters.name));
     const versions = await tx.select().from(parameterVersions).where(eq(parameterVersions.tenantId, ctx.tenantId));
     return {
       items: rows.map((row) => {
@@ -492,14 +504,14 @@ export async function getParameter(ctx: TenantContext, id: string) {
 export async function createParameter(ctx: TenantContext, input: CreateParameter) {
   try {
     return await withTenantTransaction(ctx.tenantId, async (tx) => {
-    await requireSport(tx, ctx.tenantId, input.sportId);
+    const sportId = await resolveClubSportId(tx, ctx.tenantId, input.sportId);
     const id = newId();
     await tx.insert(parameters).values({
       id,
       tenantId: ctx.tenantId,
       code: input.code ?? slugCode(input.name, `param_${Date.now()}`),
       name: input.name,
-      sportId: input.sportId ?? null,
+      sportId,
       status: input.status ?? 'active',
     });
     await insertParameterVersion(tx, ctx.tenantId, id, 1, input.definition);
@@ -514,12 +526,12 @@ export async function createParameter(ctx: TenantContext, input: CreateParameter
 export async function updateParameter(ctx: TenantContext, id: string, input: UpdateParameter) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const current = await loadParameter(tx, ctx.tenantId, id);
-    if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
+    const sportId = input.sportId === undefined ? current.sportId : await resolveClubSportId(tx, ctx.tenantId, input.sportId);
     await tx
       .update(parameters)
       .set({
         ...(input.name ? { name: input.name } : {}),
-        ...(input.sportId !== undefined ? { sportId: input.sportId } : {}),
+        sportId,
         ...(input.status ? { status: input.status } : {}),
         updatedAt: new Date(),
       })
@@ -550,6 +562,7 @@ async function snapshotTemplateDefinition(
   tenantId: string,
   definition: CreateTemplate['definition'],
 ): Promise<TemplateDefinition> {
+  const sport = await clubSport(tx, tenantId);
   const refs: TemplateParameterRef[] = [];
   let order = 0;
   for (const item of definition.parameters) {
@@ -559,6 +572,11 @@ async function snapshotTemplateDefinition(
       .where(and(eq(parameters.id, item.parameterId), eq(parameters.tenantId, tenantId)))
       .limit(1);
     if (!parameter) throw Errors.validation('Parameter not found.', { parameterId: 'Unknown parameter.' });
+    if (parameter.sportId && parameter.sportId !== sport.id) {
+      throw Errors.validation(`${parameter.name} belongs to another sport.`, {
+        parameterId: `This club is set up for ${sport.name} only.`,
+      });
+    }
     const versionId = item.parameterVersionId ?? parameter.currentVersionId;
     if (!versionId) throw Errors.validation('Parameter has no version.', { parameterId: parameter.id });
     const [version] = await tx
@@ -624,7 +642,12 @@ async function loadTemplate(tx: DbTx, tenantId: string, id: string) {
 
 export async function listTemplates(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const rows = await tx.select().from(templates).where(eq(templates.tenantId, ctx.tenantId)).orderBy(asc(templates.name));
+    const sport = await clubSport(tx, ctx.tenantId);
+    const rows = await tx
+      .select()
+      .from(templates)
+      .where(and(eq(templates.tenantId, ctx.tenantId), inClubSport(templates.sportId, sport.id)))
+      .orderBy(asc(templates.name));
     const versions = await tx.select().from(templateVersions).where(eq(templateVersions.tenantId, ctx.tenantId));
     return {
       items: rows.map((row) => {
@@ -652,7 +675,7 @@ export async function getTemplate(ctx: TenantContext, id: string) {
 export async function createTemplate(ctx: TenantContext, input: CreateTemplate) {
   try {
     return await withTenantTransaction(ctx.tenantId, async (tx) => {
-    await requireSport(tx, ctx.tenantId, input.sportId);
+    const sportId = await resolveClubSportId(tx, ctx.tenantId, input.sportId);
     const id = newId();
     await tx.insert(templates).values({
       id,
@@ -660,7 +683,7 @@ export async function createTemplate(ctx: TenantContext, input: CreateTemplate) 
       code: input.code ?? slugCode(input.name, `tmpl_${Date.now()}`),
       name: input.name,
       kind: input.kind,
-      sportId: input.sportId ?? null,
+      sportId,
       status: input.status ?? 'active',
     });
     const definition = await snapshotTemplateDefinition(tx, ctx.tenantId, input.definition);
@@ -676,12 +699,12 @@ export async function createTemplate(ctx: TenantContext, input: CreateTemplate) 
 export async function updateTemplate(ctx: TenantContext, id: string, input: UpdateTemplate) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const current = await loadTemplate(tx, ctx.tenantId, id);
-    if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
+    const sportId = input.sportId === undefined ? current.sportId : await resolveClubSportId(tx, ctx.tenantId, input.sportId);
     await tx
       .update(templates)
       .set({
         ...(input.name ? { name: input.name } : {}),
-        ...(input.sportId !== undefined ? { sportId: input.sportId } : {}),
+        sportId,
         ...(input.status ? { status: input.status } : {}),
         updatedAt: new Date(),
       })
@@ -708,7 +731,11 @@ export async function deleteTemplate(ctx: TenantContext, id: string) {
 
 export async function listPerformanceTargets(ctx: TenantContext) {
   return withTenantTransaction(ctx.tenantId, async (tx) => {
-    const rows = await tx.select().from(performanceTargets).where(eq(performanceTargets.tenantId, ctx.tenantId));
+    const sport = await clubSport(tx, ctx.tenantId);
+    const rows = await tx
+      .select()
+      .from(performanceTargets)
+      .where(and(eq(performanceTargets.tenantId, ctx.tenantId), inClubSport(performanceTargets.sportId, sport.id)));
     return { items: rows };
   });
 }
@@ -745,11 +772,14 @@ export async function savePerformanceTarget(
         .limit(1);
       if (!squad) throw Errors.notFound('Squad not found.');
     }
-    if (input.sportId !== undefined) await requireSport(tx, ctx.tenantId, input.sportId);
+    const sportId =
+      existing && input.sportId === undefined
+        ? existing.sportId
+        : await resolveClubSportId(tx, ctx.tenantId, input.sportId);
     const payload = {
       parameterId,
       squadId,
-      sportId: input.sportId === undefined ? (existing?.sportId ?? null) : input.sportId,
+      sportId,
       targetValue:
         input.targetValue === undefined
           ? (existing?.targetValue ?? null)

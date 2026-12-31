@@ -166,6 +166,11 @@ export const memberSchema = z.object({
   status: recordStatusSchema.optional(),
 });
 
+const memberIdsSchema = z.array(z.string().uuid()).min(1, 'Select at least one member.').max(500);
+
+export const setMembersStatusSchema = z.object({ memberIds: memberIdsSchema, status: recordStatusSchema }).strict();
+export const removeMembersSchema = z.object({ memberIds: memberIdsSchema }).strict();
+
 export const assignSubscriptionSchema = z.object({
   planId: z.string().uuid(),
   startDate: calendarDateSchema,

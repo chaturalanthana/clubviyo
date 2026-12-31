@@ -141,9 +141,117 @@ describe('erp config api', () => {
     expect(detail.json?.documents).toEqual(documents);
   });
 
+  it('gives each club read-only default units and lets it add its own', async () => {
+    type Unit = { id: string; code: string; name: string; symbol: string; status: string; isDefault: boolean };
+    const units = async () =>
+      (await api(club.adminToken, club.tenantId, 'GET', '/v1/measurement-units')).json?.items as Unit[];
+    const { DEFAULT_UNITS } = await import('../services/provision.js');
+    const defaults = (await units()).filter((row) => row.isDefault);
+    expect(defaults.map(({ code, name, symbol }) => ({ code, name, symbol }))).toEqual(
+      [...DEFAULT_UNITS].sort((a, b) => a.name.localeCompare(b.name)),
+    );
+
+    // Clubs that existed before the defaults get the same list from the migration.
+    const { readFileSync } = await import('node:fs');
+    const migration = readFileSync(new URL('../../drizzle/0010_default_units.sql', import.meta.url), 'utf8');
+    expect([...migration.matchAll(/\('([^']+)', '([^']+)', '([^']+)'\)/g)].map(([, code, name, symbol]) => ({ code, name, symbol }))).toEqual(
+      DEFAULT_UNITS,
+    );
+
+    const path = `/v1/measurement-units/${defaults[0]!.id}`;
+    for (const [method, body] of [
+      ['PATCH', { name: 'Changed' }],
+      ['DELETE', undefined],
+    ] as const) {
+      const response = await api(club.adminToken, club.tenantId, method, path, body);
+      expect({ method, status: response.status }).toEqual({ method, status: 403 });
+      expect(response.json?.message).toBe('Default units cannot be changed. Add a new unit instead.');
+    }
+    expect((await units()).filter((row) => row.isDefault)).toEqual(defaults);
+
+    const added = await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', { name: 'Watt', symbol: 'W' });
+    expect(added.status).toBe(201);
+    expect(added.json?.isDefault).toBe(false);
+    const own = `/v1/measurement-units/${String(added.json?.id)}`;
+    expect((await api(club.adminToken, club.tenantId, 'PATCH', own, { name: 'Watts' })).json?.name).toBe('Watts');
+    const inUse = await api(club.adminToken, club.tenantId, 'POST', '/v1/parameters', {
+      name: 'Power',
+      definition: { valueType: 'number', unitId: added.json?.id },
+    });
+    expect(inUse.status).toBe(201);
+    const kept = await api(club.adminToken, club.tenantId, 'DELETE', own);
+    expect(kept.status).toBe(200);
+    expect(kept.json).toMatchObject({ id: added.json?.id, status: 'inactive' });
+
+    const unused = await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', { name: 'Lap', symbol: 'lap' });
+    const unusedId = String(unused.json?.id);
+    expect((await api(club.adminToken, club.tenantId, 'DELETE', `/v1/measurement-units/${unusedId}`)).status).toBe(204);
+    expect((await units()).map((row) => row.id)).not.toContain(unusedId);
+    const pulled = await api(club.adminToken, club.tenantId, 'GET', '/v1/sync/config');
+    expect((pulled.json?.measurementUnits as { ids: string[] }).ids).not.toContain(unusedId);
+    const again = await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', { name: 'Lap', symbol: 'lap' });
+    expect(again.status).toBe(201);
+  });
+
+  it('saves options on the parameter and keeps the options of earlier versions', async () => {
+    type Option = { id: string; code: string; label: string; score: number | null };
+    const optionsOf = (json: Record<string, unknown> | null) =>
+      (json?.currentVersion as { options: Option[] }).options.map(({ code, label, score }) => ({ code, label, score }));
+    const write = (method: string, path: string, body: unknown) => api(club.adminToken, club.tenantId, method, path, body);
+    const setItems = async (id: unknown) => {
+      const { json } = await api(club.adminToken, club.tenantId, 'GET', `/v1/option-sets/${String(id)}`);
+      return (json?.items as Option[]).map((row) => row.label);
+    };
+
+    const created = await write('POST', '/v1/parameters', {
+      name: 'Tackle quality',
+      definition: {
+        valueType: 'option',
+        scoringMethod: 'option_map',
+        options: [{ label: 'Poor', score: 0 }, { label: 'Good', score: 60 }, { label: '½', score: 80 }],
+      },
+    });
+    expect(created.status).toBe(201);
+    expect(optionsOf(created.json)).toEqual([
+      { code: 'poor', label: 'Poor', score: 0 },
+      { code: 'good', label: 'Good', score: 60 },
+      { code: 'option_3', label: '½', score: 80 },
+    ]);
+
+    const path = `/v1/parameters/${String(created.json?.id)}`;
+    const updated = await write('PATCH', path, {
+      definition: {
+        valueType: 'option',
+        scoringMethod: 'option_map',
+        options: [{ label: 'Excellent', score: 100 }, { code: 'good', label: 'Solid', score: 70 }, { label: 'Good', score: 60 }],
+      },
+    });
+    expect(updated.status).toBe(200);
+    expect(updated.json?.version).toBe(2);
+    expect(optionsOf(updated.json)).toEqual([
+      { code: 'excellent', label: 'Excellent', score: 100 },
+      { code: 'good', label: 'Solid', score: 70 },
+      { code: 'good_2', label: 'Good', score: 60 },
+    ]);
+    expect(await setItems(created.json?.optionSetId)).toEqual(['Poor', 'Good', '½']);
+
+    const pull = await api(club.adminToken, club.tenantId, 'GET', '/v1/sync/config');
+    const synced = (pull.json?.optionSets as { upserts: Array<{ id: string; items: Option[] }> }).upserts;
+    expect(synced.find((row) => row.id === updated.json?.optionSetId)?.items.map((row) => row.label)).toEqual(['Excellent', 'Solid', 'Good']);
+
+    for (const definition of [
+      { valueType: 'option' },
+      { valueType: 'rating', options: [] },
+      { valueType: 'option', options: [{ label: 'Same' }, { label: 'same' }] },
+      { valueType: 'number', options: [{ label: 'One' }] },
+    ]) {
+      const rejected = await write('PATCH', path, { definition });
+      expect({ definition, status: rejected.status }).toEqual({ definition, status: 400 });
+    }
+    expect((await api(club.adminToken, club.tenantId, 'GET', path)).json?.version).toBe(2);
+  });
+
   it('returns a conflict field message when a configuration code is already used', async () => {
-    const sport = await api(club.adminToken, club.tenantId, 'POST', '/v1/sports', { name: 'Cricket', code: 'cricket' });
-    expect(sport.status).toBe(201);
     const unit = await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', {
       name: 'Runs',
       code: 'runs',
@@ -176,7 +284,6 @@ describe('erp config api', () => {
     expect(template.status).toBe(201);
 
     const duplicates = [
-      await api(club.adminToken, club.tenantId, 'POST', '/v1/sports', { name: 'Cricket again', code: 'cricket' }),
       await api(club.adminToken, club.tenantId, 'POST', '/v1/measurement-units', {
         name: 'Runs again',
         code: 'runs',

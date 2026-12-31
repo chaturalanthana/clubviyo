@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import type { DbTx } from '../db/types.js';
 import {
   measurementUnits,
@@ -6,38 +6,25 @@ import {
   optionSets,
   parameterVersions,
   parameters,
-  sports,
   templateVersions,
   templates,
 } from '../db/schema/performance.js';
 import { newId } from '../lib/ids.js';
+import { clubSport } from '../services/club-sport.js';
 
 /** Development-only example configuration. Not used by provisionTenant. */
 export async function seedPerformanceExamples(tx: DbTx, tenantId: string) {
-  const [existing] = await tx.select({ id: sports.id }).from(sports).where(eq(sports.tenantId, tenantId)).limit(1);
+  const sport = await clubSport(tx, tenantId);
+  if (sport.code !== 'rugby') return;
+  const [existing] = await tx.select({ id: parameters.id }).from(parameters).where(eq(parameters.tenantId, tenantId)).limit(1);
   if (existing) return;
+  const rugbyId = sport.id;
 
-  const rugbyId = newId();
-  await tx.insert(sports).values({
-    id: rugbyId,
-    tenantId,
-    code: 'rugby',
-    name: 'Rugby',
-    searchText: 'rugby',
-  });
-
-  const units = [
-    { code: 'cm', name: 'Centimetre', symbol: 'cm' },
-    { code: 'kg', name: 'Kilogram', symbol: 'kg' },
-    { code: 's', name: 'Second', symbol: 's' },
-    { code: 'pts', name: 'Points', symbol: 'pts' },
-  ];
-  const unitIds: Record<string, string> = {};
-  for (const unit of units) {
-    const id = newId();
-    unitIds[unit.code] = id;
-    await tx.insert(measurementUnits).values({ id, tenantId, ...unit });
-  }
+  const [second] = await tx
+    .select({ id: measurementUnits.id })
+    .from(measurementUnits)
+    .where(and(eq(measurementUnits.tenantId, tenantId), eq(measurementUnits.code, 's')))
+    .limit(1);
 
   const { ensureDefaultStatusOptionSets } = await import('../services/provision.js');
   await ensureDefaultStatusOptionSets(tx, tenantId);
@@ -101,7 +88,7 @@ export async function seedPerformanceExamples(tx: DbTx, tenantId: string) {
     code: 'sprint_10m',
     name: '10 m sprint',
     valueType: 'number',
-    unitId: unitIds.s,
+    unitId: second?.id,
     minValue: '1.4',
     maxValue: '3.0',
     scoringMethod: 'linear',

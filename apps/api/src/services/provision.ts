@@ -3,10 +3,11 @@ import { and, eq } from 'drizzle-orm';
 import type { DbTx } from '../db/types.js';
 import { namedRegistryTables, membershipPlans, seasons } from '../db/schema/master-data.js';
 import { notificationTemplates } from '../db/schema/notifications.js';
-import { optionItems, optionSets } from '../db/schema/performance.js';
+import { measurementUnits, optionItems, optionSets } from '../db/schema/performance.js';
 import { tenantSettings } from '../db/schema/tenants.js';
 import { newId } from '../lib/ids.js';
 import { createSystemRoles } from '../repositories/rbac.js';
+import { clubSport } from './club-sport.js';
 
 const DEFAULT_STATUS_SETS = [
   {
@@ -37,6 +38,19 @@ const DEFAULT_STATUS_SETS = [
     ],
   },
 ] as const;
+
+/** Every club has these and cannot change them. Existing clubs got them from migration 0010_default_units. */
+export const DEFAULT_UNITS = [
+  { code: 'cm', name: 'Centimetre', symbol: 'cm' },
+  { code: 'm', name: 'Metre', symbol: 'm' },
+  { code: 'kg', name: 'Kilogram', symbol: 'kg' },
+  { code: 's', name: 'Second', symbol: 's' },
+  { code: 'min', name: 'Minute', symbol: 'min' },
+  { code: 'bpm', name: 'Beats per minute', symbol: 'bpm' },
+  { code: 'percent', name: 'Percent', symbol: '%' },
+  { code: 'reps', name: 'Repetitions', symbol: 'reps' },
+  { code: 'pts', name: 'Points', symbol: 'pts' },
+];
 
 export async function ensureDefaultStatusOptionSets(tx: DbTx, tenantId: string) {
   for (const set of DEFAULT_STATUS_SETS) {
@@ -86,6 +100,7 @@ export async function provisionTenant(tx: DbTx, tenantId: string, name: string) 
     legalName: name,
     country: 'Sri Lanka',
   });
+  await clubSport(tx, tenantId);
   const roles = await createSystemRoles(tx, tenantId);
 
   for (const registry of NAMED_REGISTRIES) {
@@ -136,6 +151,7 @@ export async function provisionTenant(tx: DbTx, tenantId: string, name: string) 
   ]);
 
   await ensureDefaultStatusOptionSets(tx, tenantId);
+  await tx.insert(measurementUnits).values(DEFAULT_UNITS.map((unit) => ({ id: newId(), tenantId, ...unit, isDefault: true })));
 
   await tx.insert(notificationTemplates).values([
     {

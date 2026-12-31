@@ -44,16 +44,16 @@ Seed is idempotent for the Colombo Rugby Club tenant. It creates:
 | Club login | `clubadmin@cluberp.local` / `ClubERP!club1` |
 | Platform login | `admin@cluberp.local` / `ClubERP!admin1` |
 | Club | Colombo Rugby Club |
-| Squad | Senior XV (`SQD-0001`), with no sport assigned |
+| Squad | Senior XV (`SQD-0001`) |
 | Player | Nimal Perera, jersey 10 (`PLY-0001`) |
 | Sport | Rugby (`rugby`) |
-| Units | `cm`, `kg`, `s`, `pts` |
+| Units | `cm`, `m`, `kg`, `s`, `min`, `bpm`, `percent`, `reps`, `pts` (read-only defaults) |
 | Option sets | `attendance_status` (`present` and `late` count as attended; `absent` and `excused` do not), `availability_status` (`available`, `unavailable`, `injured`), `injury_status` (`open`, `cleared`), `rating_5` |
 | Parameters | `sprint_10m`, `coach_rating`, `try` |
 | Templates | `rapid_assess` (assessment), `match_events` (match) |
 | Opposition | Visitors |
 
-`provisionTenant` seeds the default status option sets. The rugby performance examples are inserted by `pnpm db:seed`. Seed does not create a training session, fixture, match squad or recorders. Create those through the API or ERP when a recording flow needs them.
+`provisionTenant` seeds the default status option sets and the default units. The rugby performance examples are inserted by `pnpm db:seed`. Seed does not create a training session, fixture, match squad or recorders. Create those through the API or ERP when a recording flow needs them.
 
 ## 3. API
 
@@ -95,7 +95,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" -H "x-tenant-id: $TENANT" \
   http://127.0.0.1:3001/v1/opposition-teams
 ```
 
-Context returned offline hours 72 and 24, and the seeded squad with `sportId` null. Config included `attendance_status`, `availability_status`, `injury_status` and `rating_5`. The dashboard upcoming fixtures omitted the opponent. Opposition teams included Visitors.
+Context returned offline hours 72 and 24, and the seeded squad. Config included `attendance_status`, `availability_status`, `injury_status` and `rating_5`. The dashboard upcoming fixtures omitted the opponent. Opposition teams included Visitors.
 
 Production compile:
 
@@ -115,20 +115,20 @@ Open `http://localhost:5175`. On this machine Vite accepted `localhost` and refu
 pnpm --filter @cluberp/web build
 ```
 
-The ERP can sign in and use the rugby screens, users, staff login link, squad scope, club offline hours, and the configuration screens for sports, units, option sets, parameters, templates and targets. Fixture match-squad and recorder setup is on the fixtures screen. The squad form sets the squad sport.
+The ERP can sign in and use the rugby screens, users, staff login link, squad scope, club offline hours, and the configuration screens for units, parameters (including their options), templates and targets. Fixture match-squad and recorder setup is on the fixtures screen. The club's sport is set in Club settings, under Sport mode.
 
-To set up a new sport, use those configuration screens in this order: sport, units, option sets, parameters linked to the sport, templates linked to the sport, then targets if needed. Then set the Sport on the squad form and sync the phone. A cricket sport, match template, squad, player, fixture and match squad were created this way using only the ERP. `GET /v1/me/context` returned the squad with the cricket `sportId`, and `GET /v1/sync/config` returned the cricket match template with the same `sportId`.
+A club has one sport, and squads, parameters, templates and targets always use it. The steps are in `integration-matrix.md`, under "Set up the club's sport".
 
 ### Attendance statuses
 
-Open Option sets, then `attendance_status`. Each status has a "Counts as attended" switch. It sets `countsTowardAttendance`, which the dashboards, the attendance report and the phone's session count all use.
+The ERP has no screen for these. Use `GET /v1/option-sets` to find `attendance_status`, then `PATCH /v1/option-sets/:id/items/:itemId`. Each status has `countsTowardAttendance`, which the dashboards, the attendance report and the phone's session count all use.
 
 | Status | Default |
 | --- | --- |
 | `present`, `late` | Counts |
 | `absent`, `excused` and any other code | Does not count |
 
-- A new club gets `present`, `absent`, `excused` and `late`. To stop using Late, deactivate it. To keep it without counting it, turn the switch off.
+- A new club gets `present`, `absent`, `excused` and `late`. To stop using Late, deactivate it. To keep it without counting it, set `countsTowardAttendance` to false.
 - Migration `0006_attendance_counts.sql` turns the setting on for existing `present` and `late` items.
 - Migration `0007_late_attendance_status.sql` adds an active `late` that counts, last in the list, to every existing club without one. A club that already has the code `late`, active or inactive, is not changed. The check uses the code, so a club that recorded lateness under another code gets `late` as well and can deactivate the one it does not want.
 - Rates are calculated when they are read, so a change also applies to marks already recorded. Phones use the new value after their next sync.

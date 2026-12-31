@@ -21,7 +21,7 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("String", "API_BASE_URL", "\"http://10.0.2.2:3001/\"")
+            buildConfigField("String", "API_BASE_URL", "\"${debugApiBaseUrl()}\"")
         }
         release {
             buildConfigField("String", "API_BASE_URL", "\"${releaseApiBaseUrl()}\"")
@@ -99,6 +99,14 @@ dependencies {
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.androidx.room.runtime)
     testImplementation(libs.androidx.sqlite)
+}
+
+// The default reaches the host from an emulator. For a USB phone, run `adb reverse tcp:3001 tcp:3001`
+// and pass -PPLAYER360_DEBUG_API_BASE_URL=http://127.0.0.1:3001/
+fun debugApiBaseUrl(): String {
+    val raw = (findProperty("PLAYER360_DEBUG_API_BASE_URL") as String?)?.trim().orEmpty()
+        .ifBlank { "http://10.0.2.2:3001/" }
+    return if (raw.endsWith("/")) raw else "$raw/"
 }
 
 fun releaseApiBaseUrl(): String {

@@ -83,7 +83,7 @@ export async function broadcast(
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     const recipients: string[] = [];
     if (input.audience === 'members') {
-      const rows = await tx.select().from(members).where(eq(members.tenantId, ctx.tenantId));
+      const rows = await tx.select().from(members).where(and(eq(members.tenantId, ctx.tenantId), eq(members.status, 'active')));
       for (const row of rows) {
         if (input.channel === 'email' && row.emailOptIn && row.email) recipients.push(row.email);
         if (input.channel === 'sms' && row.smsOptIn && row.phone) recipients.push(row.phone);

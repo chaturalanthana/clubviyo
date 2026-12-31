@@ -46,6 +46,22 @@ function buildModules(sportLabel: string): NavModule[] {
     ],
   },
   {
+    id: 'performance',
+    label: 'Performance',
+    icon: icons.activity,
+    subnavLayout: 'vertical',
+    groups: [
+      {
+        label: 'Performance',
+        items: [
+          { to: '/config/parameters', label: 'Parameters', permission: 'config.view', icon: icons.activity },
+          { to: '/config/templates', label: 'Templates', permission: 'config.view', icon: icons.file },
+          { to: '/config/performance-targets', label: 'Targets', permission: 'config.view', icon: icons.sparkle },
+        ],
+      },
+    ],
+  },
+  {
     id: 'members',
     label: 'Members',
     icon: icons.users,
@@ -127,18 +143,7 @@ function buildModules(sportLabel: string): NavModule[] {
           { to: '/config/opposition-teams', label: 'Opposition teams', permission: 'config.view', icon: icons.shield },
           { to: '/config/staff-roles', label: 'Staff roles', permission: 'config.view', icon: icons.clipboard },
           { to: '/config/injury-types', label: 'Injury types', permission: 'config.view', icon: icons.activity },
-        ],
-      },
-      {
-        label: 'Performance',
-        showLabel: true,
-        items: [
-          { to: '/config/sports', label: 'Sports', permission: 'config.view', icon: icons.sparkle },
-          { to: '/config/measurement-units', label: 'Units', permission: 'config.view', icon: icons.activity },
-          { to: '/config/option-sets', label: 'Option sets', permission: 'config.view', icon: icons.clipboard },
-          { to: '/config/parameters', label: 'Parameters', permission: 'config.view', icon: icons.activity },
-          { to: '/config/templates', label: 'Templates', permission: 'config.view', icon: icons.file },
-          { to: '/config/performance-targets', label: 'Targets', permission: 'config.view', icon: icons.sparkle },
+          { to: '/config/measurement-units', label: 'Measurement units', permission: 'config.view', icon: icons.activity },
         ],
       },
       {

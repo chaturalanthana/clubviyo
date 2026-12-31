@@ -105,6 +105,7 @@ async function enqueueReminders() {
     JOIN members m ON m.id = d.member_id
     WHERE d.status = 'unpaid'
       AND d.due_date <= CURRENT_DATE + 3
+      AND m.status = 'active'
       AND m.email IS NOT NULL
       AND m.email_opt_in = true
       AND NOT EXISTS (

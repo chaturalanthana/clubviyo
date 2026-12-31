@@ -50,15 +50,6 @@ export const scoringConfigSchema = z
   .strict();
 export type ScoringConfig = z.infer<typeof scoringConfigSchema>;
 
-export const createSportSchema = z
-  .object({
-    code: codeSchema.optional(),
-    name: nameSchema,
-    status: recordStatusSchema.optional(),
-  })
-  .strict();
-export const updateSportSchema = createSportSchema.partial().refine(hasNameOrCode, nameOrCodeIssue);
-
 export const createMeasurementUnitSchema = z
   .object({
     code: codeSchema.optional(),
@@ -104,11 +95,32 @@ export const updateOptionSetSchema = createOptionSetSchema.partial().refine(hasN
 export const createOptionItemSchema = optionItemInputSchema.omit({ id: true });
 export const updateOptionItemSchema = createOptionItemSchema.partial();
 
+export const parameterOptionSchema = z
+  .object({
+    /** Send the code of an existing option to keep it. New options get one from their label. */
+    code: codeSchema.optional(),
+    label: nameSchema,
+    /** Used when the scoring method is `option_map`. */
+    score: z.number().optional(),
+  })
+  .strict();
+export type ParameterOption = z.infer<typeof parameterOptionSchema>;
+
 export const parameterDefinitionSchema = z
   .object({
     valueType: parameterValueTypeSchema,
     unitId: z.string().uuid().nullable().optional(),
     optionSetId: z.string().uuid().nullable().optional(),
+    options: z
+      .array(parameterOptionSchema)
+      .min(1, 'Add at least one option.')
+      .max(100)
+      .refine((items) => hasDistinct(items, (item) => item.label.toLowerCase()), 'List each option once.')
+      .refine(
+        (items) => hasDistinct(items.filter((item) => item.code), (item) => item.code!.toLowerCase()),
+        'Use each option code once.',
+      )
+      .optional(),
     minValue: storedDecimalSchema.nullable().optional(),
     maxValue: storedDecimalSchema.nullable().optional(),
     scoringMethod: scoringMethodSchema.optional(),
@@ -324,8 +336,6 @@ export const meContextSchema = z.object({
 });
 
 export type MeContext = z.infer<typeof meContextSchema>;
-export type CreateSport = z.infer<typeof createSportSchema>;
-export type UpdateSport = z.infer<typeof updateSportSchema>;
 export type CreateMeasurementUnit = z.infer<typeof createMeasurementUnitSchema>;
 export type CreateOptionSet = z.infer<typeof createOptionSetSchema>;
 export type CreateParameter = z.infer<typeof createParameterSchema>;

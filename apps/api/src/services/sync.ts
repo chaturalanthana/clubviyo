@@ -23,7 +23,6 @@ import {
   playerAvailability,
   templateVersions,
   templates,
-  sports,
 } from '../db/schema/performance.js';
 import { ageGroups, playerPositions, venues } from '../db/schema/master-data.js';
 import {
@@ -42,6 +41,7 @@ import { isUniqueViolation, toClientError } from '../errors/client-error.js';
 import { newId } from '../lib/ids.js';
 import { logger } from '../lib/logger.js';
 import { assertSquadAccess, canViewMedical } from './access.js';
+import { clubSport, inClubSport } from './club-sport.js';
 import { saveInjuryInTx, upsertAttendanceRecord } from './club.js';
 import { lockTenantSync } from './edit-conflicts.js';
 import {
@@ -89,19 +89,25 @@ export async function pullConfig(ctx: TenantContext, sinceRaw: string | undefine
   const since = parseSince(sinceRaw);
   return withTenantTransaction(ctx.tenantId, async (tx) => {
     await lockTenantSync(tx, ctx.tenantId);
-    const sportRows = await tx.select().from(sports).where(eq(sports.tenantId, ctx.tenantId));
+    const sport = await clubSport(tx, ctx.tenantId);
     const unitRows = await tx.select().from(measurementUnits).where(eq(measurementUnits.tenantId, ctx.tenantId));
     const setRows = await tx.select().from(optionSets).where(eq(optionSets.tenantId, ctx.tenantId));
     const itemRows = await tx.select().from(optionItems).where(eq(optionItems.tenantId, ctx.tenantId));
-    const parameterRows = await tx.select().from(parameters).where(eq(parameters.tenantId, ctx.tenantId));
+    const parameterRows = await tx
+      .select()
+      .from(parameters)
+      .where(and(eq(parameters.tenantId, ctx.tenantId), inClubSport(parameters.sportId, sport.id)));
     const versionRows = await tx.select().from(parameterVersions).where(eq(parameterVersions.tenantId, ctx.tenantId));
-    const templateRows = await tx.select().from(templates).where(eq(templates.tenantId, ctx.tenantId));
+    const templateRows = await tx
+      .select()
+      .from(templates)
+      .where(and(eq(templates.tenantId, ctx.tenantId), inClubSport(templates.sportId, sport.id)));
     const templateVersionRows = await tx.select().from(templateVersions).where(eq(templateVersions.tenantId, ctx.tenantId));
     const positionRows = await tx.select().from(playerPositions).where(eq(playerPositions.tenantId, ctx.tenantId));
     const ageGroupRows = await tx.select().from(ageGroups).where(eq(ageGroups.tenantId, ctx.tenantId));
     const venueRows = await tx.select().from(venues).where(eq(venues.tenantId, ctx.tenantId));
 
-    const sportsMapped = sportRows.map((row) => ({
+    const sportsMapped = [sport].map((row) => ({
       id: row.id,
       code: row.code,
       name: row.name,

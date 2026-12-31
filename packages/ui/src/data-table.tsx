@@ -430,7 +430,16 @@ export function DataTable<T>({
     measure();
     return () => observer.disconnect();
   }, [loading, data?.items.length]);
-  if (loading) {
+  // The page can empty while it is open, for example when its last row is deleted.
+  const page = data?.page;
+  const lastOffset = page?.total ? (Math.ceil(page.total / page.limit) - 1) * page.limit : 0;
+  const pastEnd = Boolean(
+    !loading && !error && onPageChange && data?.items.length === 0 && page?.total !== undefined && (page.offset ?? 0) > lastOffset,
+  );
+  useEffect(() => {
+    if (pastEnd) onPageChange?.(lastOffset);
+  }, [pastEnd, lastOffset, onPageChange]);
+  if (loading || pastEnd) {
     return (
       <>
         {columnControl}
